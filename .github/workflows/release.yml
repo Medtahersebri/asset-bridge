@@ -1,0 +1,142 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish to (e.g. v0.1)'
+        required: true
+        default: 'v0.1'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Build Windows Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (>= 1.85 for edition 2024)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix gui ci
+
+      - name: Build frontend
+        run: npm --prefix gui run build
+
+      - name: Build Rust release binary
+        run: cargo build --release
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          .\build_installer.ps1
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-bridge-windows-${{ github.ref_name }}
+          path: |
+            dist/AssetBridge-Setup-*.exe
+            target/release/asset_bridge.exe
+
+  build-macos:
+    name: Build macOS DMG & PKG
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (>= 1.85 for edition 2024)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Build macOS packages
+        run: |
+          chmod +x packaging/macos/build_macos_pkg.sh
+          ./packaging/macos/build_macos_pkg.sh
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-bridge-macos-${{ github.ref_name }}
+          path: |
+            dist/AssetBridge-*-macOS.dmg
+            dist/AssetBridge-*-macOS.pkg
+
+  build-linux:
+    name: Build Linux DEB & Tarball
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (>= 1.85 for edition 2024)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Install Linux WebView dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev
+
+      - name: Build Linux packages
+        run: |
+          chmod +x packaging/linux/build_linux_packages.sh
+          ./packaging/linux/build_linux_packages.sh
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-bridge-linux-${{ github.ref_name }}
+          path: |
+            dist/asset-bridge_*_amd64.deb
+            dist/AssetBridge-*-linux-x86_64.tar.gz
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: artifacts/**/*
+          prerelease: true
+          generate_release_notes: true

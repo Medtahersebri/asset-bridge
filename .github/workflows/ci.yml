@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-test:
+    name: Build, Lint & Test (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (>= 1.85 for edition 2024)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install frontend dependencies
+        run: npm --prefix gui ci
+
+      - name: Build frontend (TypeScript + Vite)
+        run: npm --prefix gui run build
+
+      - name: Run Rust clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Rust tests
+        run: cargo test
+
+      - name: Verify Python syntax for tests and generated DCC scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pyFiles = @()
+          if (Test-Path "tests") {
+            $pyFiles += Get-ChildItem -Path "tests" -Filter "*.py" -Recurse | ForEach-Object { $_.FullName }
+          }
+
+          $tmpDir = Join-Path $env:RUNNER_TEMP "ci_dcc_syntax"
+          if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+
+          $stubsDir = Join-Path $tmpDir "stubs"
+          cargo run -- scan --root test_assets --output $stubsDir --type-map material-types.yaml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ((Get-ChildItem -Path $stubsDir -Filter "*.json" -ErrorAction SilentlyContinue).Count -eq 0) {
+            $sampleDir = Join-Path $tmpDir "sample_asset"
+            $texDir = Join-Path $sampleDir "Textures"
+            New-Item -ItemType Directory -Path $texDir -Force | Out-Null
+            Set-Content -Path (Join-Path $sampleDir "sample.obj") -Value "v 0 0 0`nv 1 0 0`nv 0 1 0`nf 1 2 3" -Encoding ASCII
+            Set-Content -Path (Join-Path $texDir "sample_BASE_COLOR.png") -Value "" -Encoding ASCII
+            cargo run -- scan --root $sampleDir --output $stubsDir --type-map material-types.yaml
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          foreach ($dcc in @("unreal", "cinema4d", "blender", "maya", "houdini")) {
+            $outDir = Join-Path $tmpDir "gen_$dcc"
+            cargo run -- generate --stubs-dir $stubsDir --target $dcc --output $outDir --type-map material-types.yaml
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          $pyFiles += Get-ChildItem -Path $tmpDir -Filter "*.py" -Recurse | ForEach-Object { $_.FullName }
+          if ($pyFiles.Count -eq 0) {
+            throw "No Python files found to verify."
+          }
+
+          foreach ($f in $pyFiles) {
+            python -m py_compile $f
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Verified Python syntax for $($pyFiles.Count) file(s)."
