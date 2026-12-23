@@ -1,0 +1,20 @@
+{
+  "id": "video-player",
+  "name": "Video Reference Player",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Adds Video/Turntable discovery (mp4, webm, mov, m4v) and a dark reference player with speed control and frame stepping.",
+  "formats": [
+    {
+      "extensions": ["mp4", "webm", "mov", "m4v"],
+      "kind": "video",
+      "category": "video",
+      "tags": ["video", "reference"]
+    }
+  ],
+  "visualizer": {
+    "file": "viewer.html",
+    "title": "Video Reference Player",
+    "extensions": ["mp4", "webm", "mov", "m4v"]
+  }
+}

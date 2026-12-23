@@ -1,0 +1,28 @@
+# Rust & Cargo
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Node & Frontend
+gui/node_modules/
+gui/dist/
+gui/.vite/
+
+# Local user data, caches, and installer outputs
+dist/
+installer_build/
+library.json
+asset_bridge_library.json
+generated_scripts/
+stubs/
+.asset_bridge/
+.pi/
+*.exe
+*.log
+*.tmp
+
+# Python & OS metadata
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

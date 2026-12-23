@@ -1,0 +1,12 @@
+; FBX 7.4.0 project file
+; Minimal test fixture for Asset Bridge
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Geometry: 1000, "Geometry::GridPlane", "Mesh" {
+		Vertices: *12 { a: -0.5,0,-0.5, 0.5,0,-0.5, 0.5,0,0.5, -0.5,0,0.5 }
+		PolygonVertexIndex: *4 { a: 0,1,2,-4 }
+	}
+}

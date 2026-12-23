@@ -1,0 +1,26 @@
+[package]
+name = "asset_bridge"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+description = "Offline-first 3D asset browser, classifier, and DCC bridge for Unreal Engine, Blender, Cinema 4D, Maya, and Houdini"
+readme = "README.md"
+
+[lib]
+name = "asset_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "asset_bridge"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1.0"
+walkdir = "2.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff", "bmp", "tga", "hdr", "exr", "ico"] }
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"] }
+tao = "0.38"
+wry = "0.58"

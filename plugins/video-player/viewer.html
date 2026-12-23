@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Reference Player</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0a0b0d;
+      color: #e4e7ec;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 12px 16px;
+      gap: 10px;
+      user-select: none;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f4f6f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .timecode {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #8b95a5;
+      flex-shrink: 0;
+    }
+    .stage {
+      flex: 1;
+      min-height: 0;
+      background: #050608;
+      border: 1px solid #1e222b;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    video {
+      max-width: 100%;
+      max-height: 100%;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button, select {
+      background: #1d222c;
+      color: #e4e7ec;
+      border: 1px solid #2b3240;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover, select:hover { background: #262d3a; border-color: #3b4457; }
+    button.active {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+    .scrub {
+      flex: 1;
+      min-width: 120px;
+      accent-color: #3b82f6;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title" id="videoTitle">Video Reference</div>
+    <div class="timecode" id="timecode">00:00.00 / 00:00.00</div>
+  </div>
+  <div class="stage">
+    <video id="video" playsinline preload="metadata"></video>
+  </div>
+  <div class="controls">
+    <button id="playBtn" class="active">Play</button>
+    <button id="prevFrameBtn" title="Step back 1 frame (-1/24s)">-1f</button>
+    <button id="nextFrameBtn" title="Step forward 1 frame (+1/24s)">+1f</button>
+    <button id="loopBtn">Loop</button>
+    <select id="speedSelect" title="Playback speed">
+      <option value="0.25">0.25x</option>
+      <option value="0.5">0.5x</option>
+      <option value="1" selected>1x</option>
+      <option value="2">2x</option>
+    </select>
+    <input id="scrubBar" class="scrub" type="range" min="0" max="1000" value="0" />
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const mediaUrl = params.get("media") || "";
+    const mediaName = params.get("name") || "Video Reference";
+
+    const video = document.getElementById("video");
+    const videoTitle = document.getElementById("videoTitle");
+    const timecode = document.getElementById("timecode");
+    const playBtn = document.getElementById("playBtn");
+    const prevFrameBtn = document.getElementById("prevFrameBtn");
+    const nextFrameBtn = document.getElementById("nextFrameBtn");
+    const loopBtn = document.getElementById("loopBtn");
+    const speedSelect = document.getElementById("speedSelect");
+    const scrubBar = document.getElementById("scrubBar");
+
+    const FRAME_STEP = 1 / 24;
+    videoTitle.textContent = mediaName;
+    if (mediaUrl) video.src = mediaUrl;
+
+    function fmtTime(sec) {
+      if (!isFinite(sec) || sec < 0) return "00:00.00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      const cs = Math.floor((sec % 1) * 100);
+      return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + "." + String(cs).padStart(2, "0");
+    }
+
+    function updateTime() {
+      const cur = video.currentTime || 0;
+      const dur = video.duration || 0;
+      timecode.textContent = fmtTime(cur) + " / " + fmtTime(dur);
+      if (dur > 0) scrubBar.value = Math.round((cur / dur) * 1000);
+    }
+
+    playBtn.addEventListener("click", async () => {
+      if (video.paused) await video.play();
+      else video.pause();
+    });
+    video.addEventListener("play", () => { playBtn.textContent = "Pause"; });
+    video.addEventListener("pause", () => { playBtn.textContent = "Play"; });
+    video.addEventListener("ended", () => { playBtn.textContent = "Play"; });
+    video.addEventListener("timeupdate", updateTime);
+    video.addEventListener("loadedmetadata", updateTime);
+
+    prevFrameBtn.addEventListener("click", () => {
+      video.pause();
+      video.currentTime = Math.max(0, (video.currentTime || 0) - FRAME_STEP);
+    });
+    nextFrameBtn.addEventListener("click", () => {
+      video.pause();
+      const dur = video.duration || 0;
+      video.currentTime = Math.min(dur || Infinity, (video.currentTime || 0) + FRAME_STEP);
+    });
+
+    loopBtn.addEventListener("click", () => {
+      video.loop = !video.loop;
+      loopBtn.classList.toggle("active", video.loop);
+    });
+
+    speedSelect.addEventListener("change", () => {
+      video.playbackRate = parseFloat(speedSelect.value);
+    });
+
+    scrubBar.addEventListener("input", () => {
+      if (video.duration > 0) {
+        video.currentTime = (parseFloat(scrubBar.value) / 1000) * video.duration;
+      }
+    });
+  </script>
+</body>
+</html>

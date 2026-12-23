@@ -1,0 +1,112 @@
+[
+  {
+    "id": "unity-urp-hdrp",
+    "name": "Unity URP / HDRP",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Live Unity EditorWindow inbox watcher and URP / HDRP / Standard Lit material & prefab importer.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/unity-urp-hdrp-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["dcc", "game-engine", "unity", "urp", "hdrp"]
+  },
+  {
+    "id": "substance-painter",
+    "name": "Substance 3D Painter",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Send .sbsar materials, .spsm smart materials, .sbsprs presets, and PBR texture sets directly into Substance 3D Painter.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/substance-painter-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["dcc", "texturing", "substance", "sbsar", "spsm"]
+  },
+  {
+    "id": "creator-formats-pack",
+    "name": "Creator Formats Pack",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Adds Audio/SFX (wav, ogg, flac, mp3), 3D Print/CAD (3mf, skp, dwg, dxf, 3dm), and Terrain/3DGS (r16, raw, splat, spz) format discovery and smart classification rules.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/creator-formats-pack-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["formats", "audio", "cad", "3d-print", "terrain", "3dgs"]
+  },
+  {
+    "id": "godot-4",
+    "name": "Godot 4",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Live Godot 4 EditorPlugin inbox watcher and StandardMaterial3D + glTF/OBJ/FBX importer.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/godot-4-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["dcc", "game-engine", "godot", "godot4"]
+  },
+  {
+    "id": "3dsmax",
+    "name": "3ds Max (V-Ray / Corona / Arnold)",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Live 3ds Max pymxs startup inbox watcher with V-Ray, Corona, and Arnold PBR material assembly.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/3dsmax-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["dcc", "archviz", "3dsmax", "vray", "corona", "arnold"]
+  },
+  {
+    "id": "audio-player",
+    "name": "Audio Waveform Player",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Adds Audio/SFX discovery (wav, mp3, ogg, flac, aiff) and an interactive dark WebAudio waveform & spectrum visualizer.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/audio-player-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["visualizer", "audio", "sfx", "wav", "mp3"]
+  },
+  {
+    "id": "video-player",
+    "name": "Video Reference Player",
+    "version": "1.0.0",
+    "author": "Asset Bridge",
+    "description": "Adds Video/Turntable discovery (mp4, webm, mov, m4v) and a dark reference player with speed control and frame stepping.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v1.0.0/video-player-1.0.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["visualizer", "video", "turntable", "mp4", "webm"]
+  },
+  {
+    "id": "zbrush-goz",
+    "name": "ZBrush GoZ Bridge (Planned)",
+    "version": "0.1.0",
+    "author": "Asset Bridge Community",
+    "description": "Send .obj/.fbx basemeshes, VDM brushes, and sculpting alphas directly to ZBrush via GoZ / ZScript.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v0.1.0/zbrush-goz-0.1.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["planned", "dcc", "sculpting", "zbrush", "goz"]
+  },
+  {
+    "id": "marmoset-toolbag",
+    "name": "Marmoset Toolbag (Planned)",
+    "version": "0.1.0",
+    "author": "Asset Bridge Community",
+    "description": "One-click lookdev & turntable scene setup in Marmoset Toolbag using the mset Python API.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v0.1.0/marmoset-toolbag-0.1.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["planned", "dcc", "lookdev", "marmoset"]
+  },
+  {
+    "id": "after-effects-motion",
+    "name": "After Effects Motion Pack (Planned)",
+    "version": "0.1.0",
+    "author": "Asset Bridge Community",
+    "description": "Send image sequences, gobos, LUTs (.cube/.3dl), and audio SFX directly into Adobe After Effects compositions.",
+    "download_url": "https://github.com/asset-bridge/asset-bridge-plugins/releases/download/v0.1.0/after-effects-motion-0.1.0.zip",
+    "sha256": null,
+    "min_app_version": "1.0.0",
+    "tags": ["planned", "motion", "after-effects", "sequences", "luts"]
+  }
+]

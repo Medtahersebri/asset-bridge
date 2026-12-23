@@ -1,0 +1,26 @@
+{
+  "id": "godot-4",
+  "name": "Godot 4",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Live Godot 4 EditorPlugin inbox watcher and StandardMaterial3D + glTF/OBJ/FBX importer.",
+  "dcc": {
+    "id": "godot",
+    "label": "Godot 4",
+    "script_ext": "gd",
+    "inbox_suffix": "_godot.gd",
+    "live_mode": "EditorPlugin _process() Inbox Watcher",
+    "setup_steps": [
+      "Click Install to copy asset_bridge_godot.gd into your Godot project's addons/asset_bridge/ folder (or ~/.asset_bridge/connectors/godot).",
+      "Enable the Asset Bridge plugin in Project > Project Settings > Plugins.",
+      "Send materials, textures, or 3D models from Asset Bridge into res://AssetBridge/."
+    ],
+    "detect_paths": [
+      "~/Documents/Godot",
+      "~/Godot"
+    ],
+    "connector_file": "asset_bridge_godot.gd",
+    "exporter_file": "godot_export.gd.tpl",
+    "render_engines": ["forward_plus", "mobile", "compatibility"]
+  }
+}

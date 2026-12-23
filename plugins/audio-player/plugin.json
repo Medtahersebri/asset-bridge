@@ -1,0 +1,20 @@
+{
+  "id": "audio-player",
+  "name": "Audio Waveform Player",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Adds Audio/SFX discovery (wav, mp3, ogg, flac, aiff) and an interactive dark WebAudio waveform & spectrum visualizer.",
+  "formats": [
+    {
+      "extensions": ["wav", "mp3", "ogg", "flac", "aiff"],
+      "kind": "audio",
+      "category": "audio",
+      "tags": ["audio", "sfx"]
+    }
+  ],
+  "visualizer": {
+    "file": "viewer.html",
+    "title": "Audio Waveform Player",
+    "extensions": ["wav", "mp3", "ogg", "flac", "aiff"]
+  }
+}

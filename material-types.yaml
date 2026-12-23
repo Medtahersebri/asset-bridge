@@ -1,0 +1,47 @@
+defaults:
+  fallback: default
+
+material_types:
+  default:
+    shader: principled_bsdf
+    inputs:
+      BASE_COLOR: "$BASE_COLOR"
+      ROUGHNESS: "$ROUGHNESS"
+      NORMAL: "$NORMAL"
+      METALLIC: "$METALLIC"
+    notes: "Default PBR material"
+
+  metal:
+    shader: principled_bsdf
+    inputs:
+      BASE_COLOR: "$BASE_COLOR"
+      ROUGHNESS: "$ROUGHNESS"
+      NORMAL: "$NORMAL"
+      METALLIC: "$METALLIC"
+    notes: "Metallic materials with high reflectivity"
+
+  glass:
+    shader: principled_bsdf
+    inputs:
+      BASE_COLOR: "$BASE_COLOR"
+      ROUGHNESS: "$ROUGHNESS"
+      NORMAL: "$NORMAL"
+      TRANSMISSION_WEIGHT: "$TRANSMISSION"
+    notes: "Glass materials with transmission"
+
+  wood:
+    shader: principled_bsdf
+    inputs:
+      BASE_COLOR: "$BASE_COLOR"
+      ROUGHNESS: "$ROUGHNESS"
+      NORMAL: "$NORMAL"
+      AMBIENT_OCLUSION: "$AO"
+    notes: "Wood materials with AO mapping"
+
+  cloth:
+    shader: principled_bsdf
+    inputs:
+      BASE_COLOR: "$BASE_COLOR"
+      ROUGHNESS: "$ROUGHNESS"
+      NORMAL: "$NORMAL"
+    notes: "Fabric/cloth materials"

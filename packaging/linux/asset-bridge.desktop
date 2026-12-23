@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Asset Bridge
+Comment=Local-first 3D asset browser, AI classifier, and DCC bridge
+Exec=/usr/local/bin/asset-bridge
+Icon=asset-bridge
+Terminal=false
+Categories=Graphics;3DGraphics;Utility;
+Keywords=3D;PBR;Blender;Unreal;Houdini;Maya;Godot;Unity;
+StartupNotify=true

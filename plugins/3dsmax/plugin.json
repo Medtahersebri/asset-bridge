@@ -1,0 +1,26 @@
+{
+  "id": "3dsmax",
+  "name": "3ds Max (V-Ray / Corona / Arnold)",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Live 3ds Max pymxs startup inbox watcher with V-Ray, Corona, and Arnold PBR material assembly.",
+  "dcc": {
+    "id": "3dsmax",
+    "label": "3ds Max",
+    "script_ext": "py",
+    "inbox_suffix": "_3dsmax.py",
+    "live_mode": "Startup Script + QTimer Watcher",
+    "setup_steps": [
+      "Click Install to copy asset_bridge_3dsmax.py into your 3ds Max scripts/Startup folder.",
+      "Restart 3ds Max once (or run `import asset_bridge_3dsmax; asset_bridge_3dsmax.start_watcher()` in Python Listener).",
+      "Choose vray, corona, or arnold in Asset Bridge before sending."
+    ],
+    "detect_paths": [
+      "~/AppData/Local/Autodesk/3dsMax/2025 - 64bit/ENU/scripts/Startup",
+      "~/AppData/Local/Autodesk/3dsMax/2024 - 64bit/ENU/scripts/Startup"
+    ],
+    "connector_file": "asset_bridge_3dsmax.py",
+    "exporter_file": "max_export.py.tpl",
+    "render_engines": ["vray", "corona", "arnold"]
+  }
+}

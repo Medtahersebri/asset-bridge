@@ -1,0 +1,55 @@
+{
+  "id": "creator-formats-pack",
+  "name": "Creator Formats Pack",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Adds Audio/SFX (wav, ogg, flac, mp3), 3D Print/CAD (3mf, skp, dwg, dxf, 3dm), and Terrain/3DGS (r16, raw, splat, spz) format discovery and smart classification rules.",
+  "formats": [
+    {
+      "extensions": ["wav", "ogg", "flac", "mp3"],
+      "kind": "texture",
+      "category": "audio",
+      "tags": ["audio", "sfx"]
+    },
+    {
+      "extensions": ["3mf", "skp", "dwg", "dxf", "3dm"],
+      "kind": "model",
+      "category": "cad-print",
+      "tags": ["cad", "3d-print"]
+    },
+    {
+      "extensions": ["r16", "raw"],
+      "kind": "texture",
+      "category": "terrain",
+      "tags": ["terrain", "heightfield"]
+    },
+    {
+      "extensions": ["splat", "spz"],
+      "kind": "model",
+      "category": "3dgs",
+      "tags": ["3dgs", "gaussian-splat"]
+    }
+  ],
+  "classification_rules": [
+    {
+      "tokens": ["sfx", "foley", "ambience", "footstep", "whoosh", "sound"],
+      "category": "audio",
+      "tags": ["audio", "sfx"]
+    },
+    {
+      "tokens": ["terrain", "heightfield", "heightmap", "dem", "erosion"],
+      "category": "terrain",
+      "tags": ["terrain", "heightfield"]
+    },
+    {
+      "tokens": ["splat", "gaussian", "3dgs", "nerf"],
+      "category": "3dgs",
+      "tags": ["3dgs", "gaussian-splat"]
+    },
+    {
+      "tokens": ["3dprint", "printready", "cad", "step", "iges"],
+      "category": "cad-print",
+      "tags": ["cad", "3d-print"]
+    }
+  ]
+}

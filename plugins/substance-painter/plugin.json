@@ -1,0 +1,34 @@
+{
+  "id": "substance-painter",
+  "name": "Substance 3D Painter",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Send .sbsar materials, .spsm smart materials, .sbsprs presets, and PBR texture sets directly into Substance 3D Painter.",
+  "dcc": {
+    "id": "substance_painter",
+    "label": "Substance 3D Painter",
+    "script_ext": "py",
+    "inbox_suffix": "_substance_painter.py",
+    "live_mode": "Qt QTimer Startup Plugin",
+    "setup_steps": [
+      "Click Install to copy asset_bridge_sp_connector.py into Documents/Adobe/Adobe Substance 3D Painter/python/startup.",
+      "Restart Substance 3D Painter once to activate the live inbox watcher.",
+      "Send .sbsar, .spsm, .sbsprs, or PBR texture sets directly from Asset Bridge."
+    ],
+    "detect_paths": [
+      "~/Documents/Adobe/Adobe Substance 3D Painter/python/startup",
+      "~/Documents/Allegorithmic/Substance Painter/python/startup"
+    ],
+    "connector_file": "asset_bridge_sp_connector.py",
+    "exporter_file": "sp_export.py.tpl",
+    "render_engines": ["default"]
+  },
+  "formats": [
+    {
+      "extensions": ["spsm", "sbsprs"],
+      "kind": "sbsar",
+      "category": "materials",
+      "tags": ["substance-painter", "smart-material"]
+    }
+  ]
+}

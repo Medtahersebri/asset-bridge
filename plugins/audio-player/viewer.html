@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Audio Waveform Player</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0a0b0d;
+      color: #e4e7ec;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px 20px;
+      user-select: none;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f4f6f9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .time {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #8b95a5;
+      flex-shrink: 0;
+    }
+    .canvas-wrap {
+      position: relative;
+      flex: 1;
+      min-height: 120px;
+      background: #111318;
+      border: 1px solid #1e222b;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 12px;
+    }
+    button {
+      background: #1d222c;
+      color: #e4e7ec;
+      border: 1px solid #2b3240;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: #262d3a; border-color: #3b4457; }
+    button.active {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+    input[type="range"] {
+      accent-color: #3b82f6;
+      cursor: pointer;
+    }
+    .scrub { flex: 1; }
+    .vol-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: #8b95a5;
+    }
+    .vol { width: 76px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title" id="trackName">Audio Preview</div>
+    <div class="time" id="timeReadout">0:00 / 0:00</div>
+  </div>
+  <div class="canvas-wrap">
+    <canvas id="waveCanvas"></canvas>
+  </div>
+  <div class="controls">
+    <button id="playBtn" class="active">Play</button>
+    <button id="loopBtn">Loop</button>
+    <input id="scrubBar" class="scrub" type="range" min="0" max="1000" value="0" />
+    <div class="vol-wrap">
+      <span>Vol</span>
+      <input id="volBar" class="vol" type="range" min="0" max="1" step="0.01" value="0.85" />
+    </div>
+  </div>
+  <audio id="audio" crossorigin="anonymous" preload="metadata"></audio>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const mediaUrl = params.get("media") || "";
+    const mediaName = params.get("name") || "Audio Track";
+
+    const audio = document.getElementById("audio");
+    const playBtn = document.getElementById("playBtn");
+    const loopBtn = document.getElementById("loopBtn");
+    const scrubBar = document.getElementById("scrubBar");
+    const volBar = document.getElementById("volBar");
+    const timeReadout = document.getElementById("timeReadout");
+    const trackName = document.getElementById("trackName");
+    const canvas = document.getElementById("waveCanvas");
+    const ctx = canvas.getContext("2d");
+
+    trackName.textContent = mediaName;
+    if (mediaUrl) audio.src = mediaUrl;
+    audio.volume = parseFloat(volBar.value);
+
+    let audioCtx = null;
+    let analyser = null;
+    let dataArray = null;
+
+    function ensureAnalyser() {
+      if (audioCtx) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      const src = audioCtx.createMediaElementSource(audio);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      dataArray = new Uint8Array(analyser.frequencyBinCount);
+      src.connect(analyser);
+      analyser.connect(audioCtx.destination);
+    }
+
+    function fmtTime(sec) {
+      if (!isFinite(sec) || sec < 0) return "0:00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return m + ":" + String(s).padStart(2, "0");
+    }
+
+    function updateTime() {
+      const cur = audio.currentTime || 0;
+      const dur = audio.duration || 0;
+      timeReadout.textContent = fmtTime(cur) + " / " + fmtTime(dur);
+      if (dur > 0) scrubBar.value = Math.round((cur / dur) * 1000);
+    }
+
+    playBtn.addEventListener("click", async () => {
+      ensureAnalyser();
+      if (audioCtx && audioCtx.state === "suspended") await audioCtx.resume();
+      if (audio.paused) {
+        await audio.play();
+      } else {
+        audio.pause();
+      }
+    });
+
+    audio.addEventListener("play", () => { playBtn.textContent = "Pause"; });
+    audio.addEventListener("pause", () => { playBtn.textContent = "Play"; });
+    audio.addEventListener("ended", () => { playBtn.textContent = "Play"; });
+    audio.addEventListener("timeupdate", updateTime);
+    audio.addEventListener("loadedmetadata", updateTime);
+
+    loopBtn.addEventListener("click", () => {
+      audio.loop = !audio.loop;
+      loopBtn.classList.toggle("active", audio.loop);
+    });
+
+    scrubBar.addEventListener("input", () => {
+      if (audio.duration > 0) {
+        audio.currentTime = (parseFloat(scrubBar.value) / 1000) * audio.duration;
+      }
+    });
+
+    volBar.addEventListener("input", () => {
+      audio.volume = parseFloat(volBar.value);
+    });
+
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = canvas.clientWidth * dpr;
+      canvas.height = canvas.clientHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    function draw() {
+      requestAnimationFrame(draw);
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.fillStyle = "#111318";
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = "#1f2430";
+      ctx.beginPath();
+      ctx.moveTo(0, h / 2);
+      ctx.lineTo(w, h / 2);
+      ctx.stroke();
+
+      const bars = 64;
+      const gap = 3;
+      const barW = Math.max(2, (w - gap * (bars + 1)) / bars);
+
+      if (analyser && !audio.paused) {
+        analyser.getByteFrequencyData(dataArray);
+      }
+
+      for (let i = 0; i < bars; i++) {
+        const v = (analyser && !audio.paused && dataArray)
+          ? dataArray[i % dataArray.length] / 255
+          : 0.08 + 0.04 * Math.sin(Date.now() * 0.002 + i * 0.3);
+        const barH = Math.max(4, v * (h * 0.78));
+        const x = gap + i * (barW + gap);
+        const y = (h - barH) / 2;
+        ctx.fillStyle = audio.paused ? "#334155" : "#3b82f6";
+        ctx.fillRect(x, y, barW, barH);
+      }
+    }
+    draw();
+  </script>
+</body>
+</html>

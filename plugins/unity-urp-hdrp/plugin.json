@@ -1,0 +1,26 @@
+{
+  "id": "unity-urp-hdrp",
+  "name": "Unity URP / HDRP",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Live Unity EditorWindow inbox watcher and URP / HDRP / Standard Lit material & prefab importer.",
+  "dcc": {
+    "id": "unity",
+    "label": "Unity (URP / HDRP)",
+    "script_ext": "cs",
+    "inbox_suffix": "_unity.cs",
+    "live_mode": "EditorApplication.update Inbox Watcher",
+    "setup_steps": [
+      "Click Install to copy AssetBridgeUnityConnector.cs into your Unity project's Assets/Editor folder (or ~/.asset_bridge/connectors/unity).",
+      "In Unity, open Window > Asset Bridge Live to toggle Auto-Sync or click Sync Now.",
+      "Choose urp, hdrp, or standard as the render engine in Asset Bridge before sending."
+    ],
+    "detect_paths": [
+      "~/Unity/Projects",
+      "~/Documents/Unity Projects"
+    ],
+    "connector_file": "AssetBridgeUnityConnector.cs",
+    "exporter_file": "unity_export.cs.tpl",
+    "render_engines": ["urp", "hdrp", "standard"]
+  }
+}
