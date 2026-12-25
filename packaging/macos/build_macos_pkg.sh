@@ -38,9 +38,11 @@ mkdir -p "$LOG_DIR"
 
 if ! curl -fsS "http://127.0.0.1:3456/api/health" >/dev/null 2>&1; then
   cd "$RES_DIR"
+  mkdir -p "$HOME/.asset_bridge"
   nohup "$MACOS_DIR/asset_bridge" serve \
     --port 3456 \
     --dist "$RES_DIR/gui/dist" \
+    --library "$HOME/.asset_bridge/asset_bridge_library.json" \
     --type-map "$RES_DIR/material-types.yaml" \
     >"$LOG_DIR/server.log" 2>&1 &
   for _ in $(seq 1 40); do

@@ -78,12 +78,16 @@ export function SettingsPage() {
 
   const update = (key: keyof SettingsState, value: any) => {
     setSettings((prev) => {
+      const pluginEngines =
+        key === "defaultDCC"
+          ? plugins.find((p) => p.enabled && p.dcc?.id === value)?.dcc?.render_engines
+          : undefined;
       const next: SettingsState =
         key === "defaultDCC"
           ? {
               ...prev,
               defaultDCC: value,
-              renderEngine: normalizeEngineForDcc(value, prev.renderEngine),
+              renderEngine: normalizeEngineForDcc(value, prev.renderEngine, pluginEngines),
             }
           : { ...prev, [key]: value };
       saveSettings(next);
@@ -758,10 +762,16 @@ export function SettingsPage() {
                   </button>
                   <a
                     href={`/api/connectors/script?dcc=${c.dcc}`}
-                    download="asset_bridge_connector.py"
+                    download={
+                      c.dcc === "unity"
+                        ? "AssetBridgeUnityConnector.cs"
+                        : c.dcc === "godot"
+                        ? "asset_bridge_godot.gd"
+                        : "asset_bridge_connector.py"
+                    }
                     className="px-2.5 py-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] rounded-md text-xs text-zinc-300"
                   >
-                    Download .py
+                    Download {c.dcc === "unity" ? ".cs" : c.dcc === "godot" ? ".gd" : ".py"}
                   </a>
                 </div>
               </div>

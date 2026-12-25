@@ -74,8 +74,27 @@ fn read_connector_status(dcc: &str) -> ConnectorStatus {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
+fn validate_dcc_id(dcc: &str) -> io::Result<()> {
+    let trimmed = dcc.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid DCC identifier",
+        ));
+    }
+    Ok(())
+}
+
 /// Clear queued and failed scripts for a given DCC inbox and reset any stored error.
 pub fn clear_dcc_queue(dcc: &str) -> io::Result<()> {
+    validate_dcc_id(dcc)?;
     let inbox = dcc_inbox_dir(dcc);
     if inbox.is_dir() {
         for entry in fs::read_dir(&inbox)?.flatten() {
@@ -831,7 +850,7 @@ pub fn resolve_dcc_install_dir(dcc: &str, selected_dir: &Path) -> PathBuf {
                     .join("Adobe")
                     .join("Adobe Substance 3D Painter")
                     .join("python")
-                    .join("plugins");
+                    .join("startup");
             }
             selected_dir.to_path_buf()
         }
@@ -1061,6 +1080,7 @@ fn validate_dcc_target_dir(dcc: &str, selected_dir: &Path) -> io::Result<()> {
 /// Resolves DCC install roots (e.g. under Program Files) or project roots (Unity/Godot/Unreal)
 /// to the appropriate writable user/project scripts folder automatically.
 pub fn install_connector(dcc: &str, target_dir: &Path) -> io::Result<InstallConnectorResult> {
+    validate_dcc_id(dcc)?;
     validate_dcc_target_dir(dcc, target_dir)?;
     let resolved_dir = resolve_dcc_install_dir(dcc, target_dir);
     let inbox = dcc_inbox_dir(dcc);
@@ -1134,8 +1154,8 @@ pub fn install_connector(dcc: &str, target_dir: &Path) -> io::Result<InstallConn
             let p = dest.to_string_lossy().replace('\\', "/");
             Ok(InstallConnectorResult {
                 installed_path: p.clone(),
-                fallback: false,
-                message: format!("Installed to {}", p),
+                fallback: true,
+                message: format!("Target folder requires admin rights. Saved fallback copy to {}", p),
             })
         }
         Err(e) => Err(e),
@@ -1203,6 +1223,7 @@ pub fn uninstall_connector(
     dcc: &str,
     target_dir: Option<&Path>,
 ) -> io::Result<UninstallConnectorResult> {
+    validate_dcc_id(dcc)?;
     let connector_filename = crate::plugins::plugin_dcc_info(dcc)
         .and_then(|(_, d)| {
             Path::new(&d.connector_file)

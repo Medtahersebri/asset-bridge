@@ -188,14 +188,21 @@ if resolved_uproj and target_proj and os.path.normcase(os.path.abspath(target_pr
         unreal.EditorAssetLibrary.sync_browser_to_objects([UASSET_PKG])
         print(f"Asset Bridge: focused local asset {{UASSET_PKG}}")
 elif resolved_uproj:
+    import sys
     engine_dir = unreal.Paths.convert_relative_path_to_full(unreal.Paths.engine_dir())
-    editor_cmd = os.path.join(engine_dir, "Binaries", "Win64", "UnrealEditor-Cmd.exe")
+    if sys.platform == "darwin":
+        editor_cmd = os.path.join(engine_dir, "Binaries", "Mac", "UnrealEditor-Cmd")
+    elif sys.platform.startswith("linux"):
+        editor_cmd = os.path.join(engine_dir, "Binaries", "Linux", "UnrealEditor-Cmd")
+    else:
+        editor_cmd = os.path.join(engine_dir, "Binaries", "Win64", "UnrealEditor-Cmd.exe")
+    safe_target_content_dir = target_content_dir.replace("\\", "/")
     migrate_py = f'''import unreal
 opts = unreal.MigrationOptions()
 opts.asset_conflict = unreal.AssetMigrationConflict.SKIP
 opts.prompt = False
 opts.ignore_dependencies = False
-unreal.AssetToolsHelpers.get_asset_tools().migrate_packages(["{{UASSET_PKG}}"], r"{{target_content_dir}}", opts)
+unreal.AssetToolsHelpers.get_asset_tools().migrate_packages(["{{UASSET_PKG}}"], "{{safe_target_content_dir}}", opts)
 '''
     with tempfile.NamedTemporaryFile("w", suffix="_ab_migrate.py", delete=False, encoding="utf-8") as tf:
         tf.write(migrate_py)
@@ -634,6 +641,7 @@ if os.path.isfile(HDR_FULL):
     s.push_str("    mel.set_material_instance_static_switch_parameter_value(mi, \"UseNormalMap\", False)\n");
     s.push_str("    mel.set_material_instance_static_switch_parameter_value(mi, \"UseAOMap\", False)\n");
     s.push_str("    mel.set_material_instance_static_switch_parameter_value(mi, \"UseHeightMap\", False)\n");
+    s.push_str("    mel.set_material_instance_static_switch_parameter_value(mi, \"UseEmissiveMap\", False)\n");
     if has_alpha {
         s.push_str("    mel.set_material_instance_static_switch_parameter_value(mi, \"UseOpacityMap\", False)\n");
         s.push_str("    mel.set_material_instance_static_switch_parameter_value(mi, \"UseBaseColorAlpha\", False)\n");
@@ -863,7 +871,12 @@ fn emit_c4d_script(
         s.push_str("    lgt = None\n");
         s.push_str("    if ENGINE == 'redshift':\n");
         s.push_str("        try:\n");
-        s.push_str("            lgt = c4d.BaseObject(getattr(c4d, 'Orslight', 1036751))\n");
+        s.push_str("            rs_lgt = c4d.BaseObject(getattr(c4d, 'Orslight', 1036751))\n");
+        s.push_str("            if rs_lgt is not None and hasattr(c4d, 'REDSHIFT_LIGHT_IES_PROFILE'):\n");
+        s.push_str("                if hasattr(c4d, 'REDSHIFT_LIGHT_TYPE'):\n");
+        s.push_str("                    rs_lgt[c4d.REDSHIFT_LIGHT_TYPE] = 4\n");
+        s.push_str("                rs_lgt[c4d.REDSHIFT_LIGHT_IES_PROFILE] = ies_path\n");
+        s.push_str("                lgt = rs_lgt\n");
         s.push_str("        except Exception:\n");
         s.push_str("            lgt = None\n");
         s.push_str("    if lgt is None:\n");
@@ -1134,6 +1147,11 @@ fn emit_c4d_script(
                     }
                     s.push_str(&format!("            graph.AddWire(img_{i}.GetOutputs().FindChild(\"out\"), nrm_{i}.GetInputs().FindChild(\"input\"))\n"));
                     s.push_str(&format!("            graph.AddWire(nrm_{i}.GetOutputs().FindChild(\"out\"), std.GetInputs().FindChild(\"normal_camera\"))\n"));
+                } else if *key == "ALPHA" {
+                    s.push_str(&format!("            rgba_{i} = graph.AddChild(\"\", maxon.Id(\"com.autodesk.arnold.shader.rgba_to_float\"), maxon.DataDictionary())\n"));
+                    s.push_str(&format!("            rgba_{i}.SetDefaultValue(maxon.Id(\"channel\"), \"a\")\n"));
+                    s.push_str(&format!("            graph.AddWire(img_{i}.GetOutputs().FindChild(\"out\"), rgba_{i}.GetInputs().FindChild(\"input\"))\n"));
+                    s.push_str(&format!("            graph.AddWire(rgba_{i}.GetOutputs().FindChild(\"out\"), std.GetInputs().FindChild(\"opacity\"))\n"));
                 } else {
                     s.push_str(&format!("            graph.AddWire(img_{i}.GetOutputs().FindChild(\"out\"), std.GetInputs().FindChild(\"{port}\"))\n"));
                 }

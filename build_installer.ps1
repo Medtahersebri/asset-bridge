@@ -30,9 +30,12 @@ $launcherPs1 = @'
 $ErrorActionPreference = "SilentlyContinue"
 $appDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $appDir
+$libDir = Join-Path $env:USERPROFILE ".asset_bridge"
+New-Item -ItemType Directory -Force -Path $libDir | Out-Null
+$libPath = Join-Path $libDir "asset_bridge_library.json"
 
 Start-Process -FilePath (Join-Path $appDir "asset_bridge.exe") `
-    -ArgumentList "desktop", "--port", "3456", "--dist", "gui/dist" `
+    -ArgumentList "desktop", "--port", "3456", "--dist", "gui/dist", "--library", $libPath `
     -WorkingDirectory $appDir `
     -WindowStyle Hidden
 '@

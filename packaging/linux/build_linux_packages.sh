@@ -40,6 +40,7 @@ Version: ${VERSION}
 Section: graphics
 Priority: optional
 Architecture: ${ARCH}
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0, xdg-utils, curl
 Maintainer: Asset Bridge <maintainers@assetbridge.io>
 Description: Local-first 3D asset browser, AI classifier, and DCC bridge
  Zero-copy 3D asset manager for PBR materials, 3D models, HDRIs, VDBs,
@@ -62,9 +63,11 @@ fi
 
 if ! curl -fsS "http://127.0.0.1:3456/api/health" >/dev/null 2>&1; then
   cd "$SHARE_DIR"
+  mkdir -p "$HOME/.asset_bridge"
   nohup /usr/local/bin/asset_bridge serve \
     --port 3456 \
     --dist "$SHARE_DIR/gui/dist" \
+    --library "$HOME/.asset_bridge/asset_bridge_library.json" \
     --type-map "$SHARE_DIR/material-types.yaml" \
     >"$LOG_DIR/server.log" 2>&1 &
   for _ in $(seq 1 40); do
@@ -134,9 +137,11 @@ cat > "$APPDIR/AppRun" <<'EOF'
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE/usr/share/asset-bridge"
+mkdir -p "$HOME/.asset_bridge"
 exec "$HERE/usr/bin/asset_bridge" serve \
   --port 3456 \
   --dist "$HERE/usr/share/asset-bridge/gui/dist" \
+  --library "$HOME/.asset_bridge/asset_bridge_library.json" \
   --type-map "$HERE/usr/share/asset-bridge/material-types.yaml"
 EOF
 chmod 755 "$APPDIR/AppRun"

@@ -1,7 +1,11 @@
 export type DccTarget = "unreal" | "cinema4d" | "blender" | "maya" | "houdini" | (string & {});
 export type RenderEngine = "standard" | "redshift" | "arnold" | "octane" | "karma" | (string & {});
 
-export function normalizeEngineForDcc(dcc: DccTarget, engine?: RenderEngine): RenderEngine {
+export function normalizeEngineForDcc(
+  dcc: DccTarget,
+  engine?: RenderEngine,
+  pluginEngines?: string[],
+): RenderEngine {
   if (dcc === "cinema4d") {
     return engine && ["redshift", "arnold", "octane", "standard"].includes(engine) ? engine : "redshift";
   }
@@ -10,6 +14,12 @@ export function normalizeEngineForDcc(dcc: DccTarget, engine?: RenderEngine): Re
   }
   if (dcc === "houdini") {
     return engine && ["karma", "redshift", "arnold", "standard"].includes(engine) ? engine : "karma";
+  }
+  if (pluginEngines && pluginEngines.length > 0) {
+    return engine && pluginEngines.includes(engine) ? engine : pluginEngines[0];
+  }
+  if (dcc !== "blender" && dcc !== "unreal" && engine) {
+    return engine;
   }
   return "standard";
 }

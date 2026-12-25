@@ -20,6 +20,7 @@ use std::sync::{LazyLock, Mutex};
 use walkdir::WalkDir;
 
 static LIBRARY_SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+static LIBRARY_TX_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static LIBRARY_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub const DEFAULT_LIBRARY_FILE: &str = "asset_bridge_library.json";
@@ -133,7 +134,11 @@ pub fn load_library(path: &Path) -> io::Result<LibraryStore> {
                 AssetKind::Hdri | AssetKind::Gobo | AssetKind::Texture | AssetKind::Decal
             )
         {
-            item.preview_image = Some(format!("{}/{}", item.root_path, item.relative_path));
+            item.preview_image = Some(format!(
+                "{}/{}",
+                item.root_path.trim_end_matches('/'),
+                item.relative_path.trim_start_matches('/')
+            ));
         }
     }
     Ok(store)
@@ -228,9 +233,8 @@ fn is_noise_token(t: &str) -> bool {
     if t == "gsg" || t == "fbx" || t == "obj" || t == "png" || t == "jpg" || t == "exr" {
         return true;
     }
-    if (t.starts_with('a') || t.starts_with("ma"))
-        && t.len() <= 5
-        && t.chars().skip(2).all(|c| c.is_ascii_digit())
+    if (t.starts_with("ma") && t.len() >= 3 && t.len() <= 5 && t[2..].chars().all(|c| c.is_ascii_digit()))
+        || (t.starts_with('a') && t.len() >= 3 && t.len() <= 5 && t[1..].chars().all(|c| c.is_ascii_digit()))
     {
         return true;
     }
@@ -725,15 +729,21 @@ fn is_non_asset_junk_image(
 }
 
 fn split_lod_stem(stem: &str) -> Option<(String, u32)> {
-    let lower = stem.to_lowercase();
+    let trimmed = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = &stem[trimmed.len()..];
+    if digits.is_empty() {
+        return None;
+    }
+    let num = digits.parse::<u32>().ok()?;
     for sep in ["_lod", "-lod", " lod"] {
-        if let Some(pos) = lower.rfind(sep) {
-            let digits = &stem[pos + sep.len()..];
-            if !digits.is_empty()
-                && digits.chars().all(|c| c.is_ascii_digit())
-                && let Ok(num) = digits.parse::<u32>()
+        if trimmed.len() >= sep.len() {
+            let split_at = trimmed.len() - sep.len();
+            if trimmed.is_char_boundary(split_at)
+                && trimmed[split_at..].eq_ignore_ascii_case(sep)
             {
-                let base = stem[..pos].trim_end_matches(['_', '-', ' ']).to_string();
+                let base = trimmed[..split_at]
+                    .trim_end_matches(['_', '-', ' '])
+                    .to_string();
                 if !base.is_empty() {
                     return Some((base, num));
                 }
@@ -811,9 +821,17 @@ where
         default_type_map()
     };
 
+    let _tx_guard = LIBRARY_TX_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut store = load_library(library_path)?;
     let root_norm = normalize_root_path(root_dir);
-    let source_id = sanitize_id(&root_norm);
+    let source_id = store
+        .sources
+        .iter()
+        .find(|s| normalize_root_path(Path::new(&s.path)) == root_norm)
+        .map(|s| s.id.clone())
+        .unwrap_or_else(|| sanitize_id(&root_norm));
 
     let locked_overrides: HashMap<String, LockedItemState> = store
         .items
@@ -1937,7 +1955,7 @@ pub fn split_sequence_stem(stem: &str) -> Option<(String, u64, usize)> {
     let trimmed = stem.trim();
     let digit_start = trimmed
         .rfind(|c: char| !c.is_ascii_digit())
-        .map(|idx| idx + 1)
+        .map(|idx| idx + trimmed[idx..].chars().next().map(|c| c.len_utf8()).unwrap_or(1))
         .unwrap_or(0);
     let digits = &trimmed[digit_start..];
     // Require 2..=6 trailing digits
@@ -2191,13 +2209,38 @@ pub fn export_library_items(
                     .get(&type_map_config.defaults.fallback)
             });
 
-        let mut script = generate_script_with_engine(&stub, target, mat_def, render_engine);
-        script = script.replace(
-            "os.environ.get(\"ASSET_BRIDGE_ROOT\", \".\")",
-            &format!("os.environ.get(\"ASSET_BRIDGE_ROOT\", r\"{}\")", item.root_path),
-        );
+        let (script, ext) = if crate::plugins::plugin_dcc_info(target).is_some() {
+            let textures_vec: Vec<(&str, &str)> = stub
+                .texture_overrides
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let rendered = crate::plugins::render_plugin_exporter_with_root(
+                target,
+                &stub,
+                &textures_vec,
+                render_engine,
+                &item.root_path,
+            )
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("Plugin exporter template missing for {}", target),
+                )
+            })?;
+            let ext = crate::plugins::plugin_script_extension(target)
+                .unwrap_or_else(|| "py".to_string());
+            (rendered, ext)
+        } else {
+            let mut s = generate_script_with_engine(&stub, target, mat_def, render_engine);
+            s = s.replace(
+                "os.environ.get(\"ASSET_BRIDGE_ROOT\", \".\")",
+                &format!("os.environ.get(\"ASSET_BRIDGE_ROOT\", r\"{}\")", item.root_path),
+            );
+            (s, "py".to_string())
+        };
 
-        let file_name = format!("{}_{}.py", sanitize_id(&item.name), target);
+        let file_name = format!("{}_{}.{}", sanitize_id(&item.name), target, ext);
         fs::write(output_dir.join(&file_name), script)?;
         files.push(file_name);
     }

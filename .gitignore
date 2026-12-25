@@ -11,6 +11,8 @@ gui/.vite/
 # Local user data, caches, and installer outputs
 dist/
 installer_build/
+installer_build_linux/
+installer_build_macos/
 library.json
 asset_bridge_library.json
 generated_scripts/

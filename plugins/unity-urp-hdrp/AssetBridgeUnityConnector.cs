@@ -63,6 +63,14 @@ public class AssetBridgeUnityConnector : EditorWindow
             string dstAssetPath = Path.Combine(jobFolder, fileName).Replace("\\", "/");
             try
             {
+                // Remove previous generated job scripts to avoid CS0101 duplicate AssetBridgeImportJob class errors.
+                foreach (string oldJob in Directory.GetFiles(jobFolder, "*_unity.cs"))
+                {
+                    if (!string.Equals(oldJob.Replace("\\", "/"), dstAssetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(oldJob);
+                    }
+                }
                 File.Copy(srcPath, dstAssetPath, true);
                 File.Delete(srcPath);
                 AssetDatabase.ImportAsset(dstAssetPath, ImportAssetOptions.ForceSynchronousImport);

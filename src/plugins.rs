@@ -144,6 +144,8 @@ fn plugin_search_dirs() -> Vec<(PathBuf, bool)> {
         }
     };
 
+    // User plugins take precedence over bundled plugins so updates override bundled copies.
+    push_dir(bridge_home_dir().join("plugins"), false);
     push_dir(PathBuf::from("plugins"), true);
     if let Ok(exe) = std::env::current_exe()
         && let Some(exe_dir) = exe.parent()
@@ -156,7 +158,6 @@ fn plugin_search_dirs() -> Vec<(PathBuf, bool)> {
     }
     #[cfg(target_os = "linux")]
     push_dir(PathBuf::from("/usr/share/asset-bridge/plugins"), true);
-    push_dir(bridge_home_dir().join("plugins"), false);
     dirs
 }
 
@@ -661,6 +662,84 @@ fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> io::Result<()> {
     }
 }
 
+fn is_safe_archive_entry_name(name: &str) -> bool {
+    let norm = name.replace('\\', "/");
+    if norm.is_empty() || norm.starts_with('/') {
+        return false;
+    }
+    // Reject Windows drive prefixes like "C:"
+    let bytes = norm.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    !norm.split('/').any(|seg| seg == "..")
+}
+
+fn validate_zip_entries_before_extract(zip_path: &Path) -> io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        let zp = zip_path.to_string_lossy().replace('\'', "''");
+        let cmd = format!(
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [System.IO.Compression.ZipFile]::OpenRead('{zp}'); try {{ $z.Entries | ForEach-Object {{ $_.FullName }} }} finally {{ $z.Dispose() }}"
+        );
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &cmd])
+            .output()?;
+        if !out.status.success() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Failed to inspect plugin archive entries",
+            ));
+        }
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !is_safe_archive_entry_name(trimmed) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Archive contains unsafe path traversal",
+                ));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(out) = Command::new("python3")
+            .args(["-c", "import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); print('\\n'.join(z.namelist()))"])
+            .arg(zip_path)
+            .output()
+            && out.status.success()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !is_safe_archive_entry_name(trimmed) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Archive contains unsafe path traversal",
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        if let Ok(out) = Command::new("unzip").args(["-Z1"]).arg(zip_path).output()
+            && out.status.success()
+        {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !is_safe_archive_entry_name(trimmed) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Archive contains unsafe path traversal",
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        Ok(())
+    }
+}
+
 fn validate_no_traversal(dir: &Path) -> io::Result<()> {
     let base_canon = fs::canonicalize(dir)?;
     let mut stack = vec![dir.to_path_buf()];
@@ -781,6 +860,7 @@ pub fn install_plugin_from_url_to(
         }
 
         let extracted_dir = temp_dir.join("extracted");
+        validate_zip_entries_before_extract(&zip_path)?;
         extract_zip_archive(&zip_path, &extracted_dir)?;
         validate_no_traversal(&extracted_dir)?;
 

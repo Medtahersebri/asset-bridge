@@ -763,11 +763,17 @@ export function LibraryPage() {
     }
   };
 
+  const activePluginEngines = useMemo(() => {
+    const p = plugins.find((pl) => pl.enabled && pl.dcc?.id === settings.defaultDCC);
+    return p?.dcc?.render_engines ?? [];
+  }, [plugins, settings.defaultDCC]);
+
   const handleChangeActiveDcc = (dcc: DccTarget) => {
+    const p = plugins.find((pl) => pl.enabled && pl.dcc?.id === dcc);
     const next = {
       ...settings,
       defaultDCC: dcc,
-      renderEngine: normalizeEngineForDcc(dcc, settings.renderEngine),
+      renderEngine: normalizeEngineForDcc(dcc, settings.renderEngine, p?.dcc?.render_engines),
     };
     setSettings(next);
     saveSettings(next);
@@ -1497,9 +1503,21 @@ export function LibraryPage() {
               ))}
             </select>
 
-            {(settings.defaultDCC === "cinema4d" || settings.defaultDCC === "maya" || settings.defaultDCC === "houdini") && (
+            {(settings.defaultDCC === "cinema4d" ||
+              settings.defaultDCC === "maya" ||
+              settings.defaultDCC === "houdini" ||
+              activePluginEngines.length > 0) && (
               <select
-                value={settings.renderEngine || (settings.defaultDCC === "maya" ? "arnold" : settings.defaultDCC === "houdini" ? "karma" : "redshift")}
+                value={
+                  settings.renderEngine ||
+                  (activePluginEngines.length > 0
+                    ? activePluginEngines[0]
+                    : settings.defaultDCC === "maya"
+                    ? "arnold"
+                    : settings.defaultDCC === "houdini"
+                    ? "karma"
+                    : "redshift")
+                }
                 onChange={(e) => {
                   const next = { ...settings, renderEngine: e.target.value as any };
                   setSettings(next);
@@ -1509,10 +1527,20 @@ export function LibraryPage() {
                 title="Render Engine"
                 aria-label="Render Engine"
               >
-                {settings.defaultDCC === "houdini" && <option value="karma">Karma</option>}
-                <option value="redshift">Redshift</option>
-                <option value="arnold">Arnold</option>
-                {settings.defaultDCC === "cinema4d" && <option value="octane">Octane</option>}
+                {activePluginEngines.length > 0 ? (
+                  activePluginEngines.map((eng) => (
+                    <option key={eng} value={eng}>
+                      {eng.toUpperCase()}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    {settings.defaultDCC === "houdini" && <option value="karma">Karma</option>}
+                    <option value="redshift">Redshift</option>
+                    <option value="arnold">Arnold</option>
+                    {settings.defaultDCC === "cinema4d" && <option value="octane">Octane</option>}
+                  </>
+                )}
                 <option value="standard">Standard</option>
               </select>
             )}
@@ -1809,7 +1837,7 @@ export function LibraryPage() {
                 return (
                   <>
                     <iframe
-                      sandbox="allow-scripts allow-same-origin"
+                      sandbox="allow-scripts"
                       title={matchedPlugin.visualizer.title}
                       src={visSrc}
                       className="w-full h-full border-0 bg-[#0a0b0d]"

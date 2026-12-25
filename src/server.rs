@@ -377,6 +377,17 @@ pub fn serve_listener(
     Ok(())
 }
 
+fn is_allowed_post_origin(origin_header: Option<&str>, port: u16) -> bool {
+    let Some(origin) = origin_header else {
+        return true;
+    };
+    let o = origin.trim();
+    o == format!("http://127.0.0.1:{}", port)
+        || o == format!("http://localhost:{}", port)
+        || o == "http://127.0.0.1:5173"
+        || o == "http://localhost:5173"
+}
+
 fn resolve_cors_origin(origin_header: Option<&str>, port: u16) -> String {
     let default_origin = format!("http://127.0.0.1:{}", port);
     let localhost_origin = format!("http://localhost:{}", port);
@@ -457,6 +468,15 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
         return send_response(&mut stream, "204 No Content", "text/plain", b"", &cors);
     }
 
+    if method == "POST" && !is_allowed_post_origin(origin_header.as_deref(), config.port) {
+        return send_json(
+            &mut stream,
+            "403 Forbidden",
+            &serde_json::json!({ "error": "Forbidden cross-origin POST request" }),
+            &cors,
+        );
+    }
+
     match (method, path) {
         ("GET", "/api/health") => {
             send_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true }), &cors)
@@ -519,14 +539,52 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
             };
-            match save_type_map(&PathBuf::from(req.type_map_path), &req.config) {
+            let target_path = if req.type_map_path.trim().is_empty()
+                || req.type_map_path.trim() == "material-types.yaml"
+            {
+                config.type_map_path.clone()
+            } else {
+                let candidate = PathBuf::from(req.type_map_path.trim());
+                let is_same_file = fs::canonicalize(&candidate)
+                    .ok()
+                    .zip(fs::canonicalize(&config.type_map_path).ok())
+                    .map(|(a, b)| a == b)
+                    .unwrap_or(false);
+                if !is_same_file {
+                    return send_json(
+                        &mut stream,
+                        "403 Forbidden",
+                        &serde_json::json!({ "error": "Refusing to write material-types outside configured file" }),
+                        &cors,
+                    );
+                }
+                candidate
+            };
+            match save_type_map(&target_path, &req.config) {
                 Ok(()) => send_json(&mut stream, "200 OK", &serde_json::json!({ "saved": true }), &cors),
                 Err(e) => send_error(&mut stream, &e.to_string(), &cors),
             }
         }
         ("GET", "/api/stubs") => {
             let dir_param = query_param(query, "dir").unwrap_or_else(|| "stubs".into());
-            let dir = PathBuf::from(dir_param);
+            let dir = PathBuf::from(&dir_param);
+            let has_parent_escape = dir
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+            let in_allowed_root = if let (Ok(cwd), Ok(canon)) = (std::env::current_dir(), fs::canonicalize(&dir)) {
+                let home = bridge_home_dir();
+                canon.starts_with(&cwd) || canon.starts_with(&home)
+            } else {
+                !dir.is_absolute() && !has_parent_escape
+            };
+            if has_parent_escape || !in_allowed_root {
+                return send_json(
+                    &mut stream,
+                    "403 Forbidden",
+                    &serde_json::json!({ "error": "Stubs directory outside workspace" }),
+                    &cors,
+                );
+            }
             let mut stubs = Vec::new();
             if dir.exists()
                 && let Ok(entries) = fs::read_dir(&dir)
@@ -781,8 +839,14 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
                 let p = req.path.replace('/', "\\");
                 let _ = Command::new("explorer").arg(p).spawn();
             }
-            #[cfg(not(target_os = "windows"))]
-            let _ = req;
+            #[cfg(target_os = "macos")]
+            {
+                let _ = Command::new("open").arg(&req.path).spawn();
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let _ = Command::new("xdg-open").arg(&req.path).spawn();
+            }
             send_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true }), &cors)
         }
         ("POST", "/api/library/smart-classify") => {
