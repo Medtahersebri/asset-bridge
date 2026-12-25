@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { IconFolder, IconLoader2, IconPlus, IconX } from "@tabler/icons-react";
-import { addLibrarySource, isTauri, JobStatus, loadSettings, pickDirectory } from "@/utils/tauri";
+import { addLibrarySource, JobStatus, loadSettings, pickFolder } from "@/utils/tauri";
 import { FolderPickerModal } from "@/components/FolderPickerModal";
 
 interface AddToLibraryModalProps {
@@ -21,17 +21,19 @@ export function AddToLibraryModal({ open, onClose, onAdded }: AddToLibraryModalP
   if (!open) return null;
 
   const handleBrowse = async () => {
-    if (!isTauri()) {
-      setPickerOpen(true);
-      return;
-    }
-    const selected = await pickDirectory();
-    if (selected) {
-      setPath(selected);
-      if (!name) {
-        setName(selected.split(/[/\\]/).filter(Boolean).pop() || "My Assets");
+    try {
+      const selected = await pickFolder(path);
+      if (selected) {
+        setPath(selected);
+        if (!name) {
+          setName(selected.split(/[/\\]/).filter(Boolean).pop() || "My Assets");
+        }
       }
+      return;
+    } catch {
+      // Fallback to in-app folder picker if native dialog is unavailable
     }
+    setPickerOpen(true);
   };
 
   const handleSubmit = async () => {

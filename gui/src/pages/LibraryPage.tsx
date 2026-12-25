@@ -44,6 +44,7 @@ import {
   loadSettings,
   normalizeEngineForDcc,
   openFolder,
+  pickFolder,
   pluginFileUrl,
   PluginInfo,
   relinkLibrarySource,
@@ -1063,8 +1064,23 @@ export function LibraryPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={(e) => {
+                      onClick={async (e) => {
                         e.stopPropagation();
+                        try {
+                          const newPath = await pickFolder(src.path);
+                          if (newPath) {
+                            const updated = await relinkLibrarySource(src.id, newPath);
+                            setStore(updated);
+                            setBrokenPreviewIds({});
+                            setExportStatus(`Relinked ${src.name} to ${newPath}`);
+                          }
+                          return;
+                        } catch (err: any) {
+                          if (err?.message && !String(err.message).includes("pick-folder")) {
+                            setExportStatus(`Relink failed: ${err.message}`);
+                            return;
+                          }
+                        }
                         setRelinkSource({ id: src.id, name: src.name });
                       }}
                       title="Relink disconnected drive or moved folder"
@@ -1082,8 +1098,26 @@ export function LibraryPage() {
                     type="button"
                     disabled={src.online === false}
                     title={src.online === false ? "Drive/folder is offline" : "Consolidate / copy collection to unified folder"}
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       e.stopPropagation();
+                      try {
+                        const destDir = await pickFolder();
+                        if (destDir) {
+                          const job = await consolidateCollection({
+                            sourceId: src.id,
+                            destDir,
+                            moveFiles: false,
+                          });
+                          setToastJob(job);
+                          pollJobUntilDone();
+                        }
+                        return;
+                      } catch (err: any) {
+                        if (err?.message && !String(err.message).includes("pick-folder")) {
+                          setExportStatus(err.message);
+                          return;
+                        }
+                      }
                       setConsolidateSource({ id: src.id, name: src.name });
                     }}
                     className="hidden group-hover:block text-zinc-400 hover:text-zinc-100 p-0.5 disabled:opacity-40"
