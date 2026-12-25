@@ -48,17 +48,20 @@ All five DCC connectors use an inbox protocol under `~/.asset_bridge/`:
 
 ## CLI Usage
 
-Asset Bridge provides three subcommands: `scan`, `generate`, and `serve`.
+Asset Bridge provides four subcommands: `desktop`, `serve`, `scan`, and `generate`.
 
 ```powershell
+# Launch the borderless desktop app (starts the local server if needed)
+asset_bridge.exe desktop --port 3456 --dist gui/dist
+
+# Launch the local web UI & HTTP API server in headless/browser mode
+asset_bridge.exe serve --port 3456 --dist gui/dist --library asset_bridge_library.json --type-map material-types.yaml
+
 # Scan a root folder and emit JSON stubs using material-types.yaml
 asset_bridge.exe scan --root D:\Assets --output stubs --type-map material-types.yaml
 
 # Generate standalone DCC import scripts from scanned stubs
 asset_bridge.exe generate --stubs-dir stubs --target blender --output generated_scripts --type-map material-types.yaml
-
-# Launch the local web UI & HTTP API server
-asset_bridge.exe serve --port 3456 --dist gui/dist --library asset_bridge_library.json --type-map material-types.yaml
 ```
 
 ### `serve` Options
