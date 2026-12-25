@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Documentation — Asset Bridge</title>
+  <meta name="description" content="Complete documentation for Asset Bridge: installation, library indexing, WebGL2 previews, DCC connectors, Substance & Unreal workflows, plugins, and CLI." />
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="index.html">
+        <img src="logo.svg" alt="Asset Bridge" />
+        <span>Asset Bridge</span>
+        <span class="badge">Docs</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a class="active" href="docs.html">Documentation</a>
+        <a href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/Medtahersebri/asset-bridge" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="docs-sidebar">
+      <input id="docs-search" class="docs-search" type="search" placeholder="Filter sections..." aria-label="Filter documentation sections" />
+      <nav class="docs-nav">
+        <div class="docs-nav-group">
+          <div class="docs-nav-title">Getting Started</div>
+          <a href="#getting-started">Installation</a>
+          <a href="#library-indexing">Library &amp; Indexing</a>
+          <a href="#offline-drives">Offline Drives &amp; Consolidation</a>
+        </div>
+        <div class="docs-nav-group">
+          <div class="docs-nav-title">Assets &amp; Previews</div>
+          <a href="#asset-previews">2D / 3D WebGL2 Previews</a>
+          <a href="#ai-classification">3-Tier Gatekeeper &amp; ONNX</a>
+          <a href="#substance-unreal">Substance &amp; Unreal Packs</a>
+        </div>
+        <div class="docs-nav-group">
+          <div class="docs-nav-title">DCC Integration</div>
+          <a href="#dcc-connectors">Installing Connectors</a>
+          <a href="#inbox-protocol">Inbox Protocol &amp; Shaders</a>
+          <a href="#material-types">material-types.yaml</a>
+        </div>
+        <div class="docs-nav-group">
+          <div class="docs-nav-title">Extensibility &amp; CLI</div>
+          <a href="#plugin-authoring">Plugin &amp; Connector Authoring</a>
+          <a href="#cli-reference">CLI &amp; Env Variables</a>
+          <a href="#building-from-source">Building from Source</a>
+        </div>
+      </nav>
+    </aside>
+
+    <main class="docs-content">
+      <h1>Asset Bridge Documentation</h1>
+      <p>
+        Asset Bridge is an offline-first 3D asset browser, classifier, and live DCC bridge written in Rust and React/TypeScript.
+        This guide covers installation, library workflows, DCC connectors, plugin authoring, and CLI usage.
+      </p>
+
+      <h2 id="getting-started">1. Installation</h2>
+      <p>Download the latest <code>v0.1</code> pre-release package for your platform from <a href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer"><strong>GitHub Releases</strong></a>:</p>
+      <ul>
+        <li><strong>Windows</strong>: Run <code>AssetBridge-Setup-1.0.0.exe</code>. Installs the borderless WebView2 desktop app, Start Menu &amp; Desktop shortcuts, and uninstaller. Supports silent flags: <code>/silent</code>, <code>/dir="C:\Path"</code>, <code>/noshortcuts</code>, <code>/noregister</code>.</li>
+        <li><strong>macOS</strong>: Open <code>AssetBridge-1.0.0-macOS.dmg</code> or <code>AssetBridge-1.0.0-macOS.pkg</code>.</li>
+        <li><strong>Linux</strong>: Install <code>asset-bridge_1.0.0_amd64.deb</code> or extract <code>AssetBridge-1.0.0-linux-x86_64.tar.gz</code>. Requires WebKitGTK 4.1 (<code>libwebkit2gtk-4.1-0</code>) for desktop mode.</li>
+      </ul>
+
+      <h2 id="library-indexing">2. Library &amp; Zero-Copy Indexing</h2>
+      <p>
+        Click <strong>Add Folder</strong> in the sidebar to index any local folder or external drive. Asset Bridge never moves, renames, or duplicates your source files—it stores metadata and thumbnails in its local index (<code>asset_bridge_library.json</code> and <code>~/.asset_bridge/previews/</code>).
+      </p>
+      <ul>
+        <li><strong>PBR Material Grouping</strong>: Textures sharing a stem (e.g. <code>_basecolor</code>, <code>_roughness</code>, <code>_normal</code>, <code>_metallic</code>, <code>_height</code>, <code>_ao</code>, <code>_opacity</code>, <code>_emissive</code>, <code>_orm</code>) are grouped into a single material card.</li>
+        <li><strong>4K / 8K &amp; LOD Variants</strong>: Resolution variants and LOD meshes are grouped together with a variant switcher in the Inspector.</li>
+        <li><strong>Image Sequences</strong>: Numbered frame sequences (<code>frame_0001.exr</code>..<code>frame_0120.exr</code>) are grouped with an interactive frame scrubber.</li>
+        <li><strong>Uniform / Constant Map Detection</strong>: Solid-color maps (such as an all-black Metallic map or all-white AO map) are flagged so DCC exporters wire scalar constants instead of loading redundant textures.</li>
+      </ul>
+
+      <h2 id="offline-drives">3. Offline Drives &amp; Collection Consolidation</h2>
+      <ul>
+        <li><strong>Offline Awareness</strong>: When an external drive is unplugged, the collection shows an <code>OFFLINE</code> badge while keeping cached thumbnails browsable.</li>
+        <li><strong>Relink</strong>: If a drive letter or mount path changes, click <strong>Relink</strong> on the collection to update all paths while preserving your tags, favorites, and categories.</li>
+        <li><strong>Consolidate</strong>: Copy a scattered collection into a single unified folder with live progress and automatic path rewriting.</li>
+      </ul>
+
+      <h2 id="asset-previews">4. 2D / 3D WebGL2 Previews</h2>
+      <ul>
+        <li><strong>Material Sphere (<code>MaterialPreview3D</code>)</strong>: Interactive PBR sphere with studio IBL lighting, DirectX (<code>_dx</code>) normal Y-flip, scalar <code>uniform_maps</code> fallbacks, alpha/emission, scroll-to-zoom, and double-click reset.</li>
+        <li><strong>3D Model Viewer (<code>ModelPreview3D</code>)</strong>: Orbit/zoom inspector for <code>.obj</code>, <code>.glb</code>, <code>.gltf</code> (embedded or sibling <code>.bin</code>), and <code>.stl</code> (ASCII &amp; binary).</li>
+        <li><strong>360&deg; HDRI Skybox (<code>HdriSkybox3D</code>)</strong>: Interactive equirectangular <code>.hdr</code> and <code>.exr</code> viewer.</li>
+      </ul>
+
+      <h2 id="ai-classification">5. 3-Tier Gatekeeper &amp; ONNX Vision Classification</h2>
+      <p>
+        When pointing Asset Bridge at broad folders (like <code>Downloads</code>), the 3-tier gatekeeper filters non-3D clutter while keeping valid assets:
+      </p>
+      <ol>
+        <li><strong>Header &amp; Signal Checks</strong>: Evaluates power-of-two dimensions, aspect ratio, <code>flat_ui_ratio</code>, and <code>tileability_score</code>.</li>
+        <li><strong>Rule &amp; Token Matching</strong>: Matches folder/filename tokens against built-in and plugin classification rules.</li>
+        <li><strong>Quantized ONNX Vision Model</strong>: Runs <code>models/vision_model_quantized.onnx</code> (MobileCLIP2-S0 via <code>onnxruntime.dll</code>) against compiled category embeddings in <code>models/category_embeddings.json</code>.</li>
+      </ol>
+
+      <h2 id="substance-unreal">6. Substance &amp; Unreal Pack Workflows</h2>
+      <h3>Substance (<code>.sbs</code> &amp; <code>.sbsar</code>)</h3>
+      <p>
+        Asset Bridge parses <code>.sbs</code> XML and <code>.sbsar</code> metadata directly. If Adobe Substance 3D Designer CLI (<code>sbscooker</code> and <code>sbsrender</code>) is installed (auto-detected or configured via <code>SUBSTANCE_DESIGNER_DIR</code>), Asset Bridge cooks <code>.sbs</code> files to <code>~/.asset_bridge/sbs_cache/</code> and renders PBR maps for 3D previews and universal DCC fallback wiring.
+      </p>
+      <h3>Unreal Engine Packs (<code>.uasset</code> / <code>.umap</code> / <code>.uproject</code>)</h3>
+      <p>
+        Discovers Unreal assets inside <code>Content/</code> or standalone packs, reads <code>.uproject</code> metadata (<code>EngineAssociation</code> and enabled plugins), and performs bounded header scans for embedded thumbnails without loading huge binary files into RAM.
+      </p>
+
+      <h2 id="dcc-connectors">7. Installing &amp; Uninstalling DCC Connectors</h2>
+      <p>
+        Open <strong>Settings &rarr; Connectors</strong> to manage live connectors:
+      </p>
+      <ul>
+        <li><strong>Auto-Detection &amp; Root Resolution</strong>: Select a DCC root folder (e.g. <code>C:\Program Files\Maxon Cinema 4D 2027</code> or a <code>.uproject</code> / <code>project.godot</code> / Unity project folder) and Asset Bridge resolves the writable user/project scripts directory automatically.</li>
+        <li><strong>Folder Validation</strong>: Selecting a folder belonging to another DCC or missing expected project files (<code>.uproject</code>, <code>project.godot</code>, <code>Assets/</code>) is rejected with a clear message before writing anything.</li>
+        <li><strong>1-Click Uninstall</strong>: Click the green <strong>Installed</strong> badge (displays <strong>Uninstall</strong> on hover) to remove the connector script, Cinema 4D <code>.pyp</code> plugin, and Asset Bridge auto-start hooks from <code>init_unreal.py</code>, <code>userSetup.py</code>, or <code>456.py</code> while preserving your custom startup code.</li>
+      </ul>
+
+      <h2 id="inbox-protocol">8. Inbox Protocol &amp; Shaders</h2>
+      <p>All connectors share a filesystem inbox under <code>~/.asset_bridge/</code>:</p>
+      <ul>
+        <li><strong>Queued Scripts</strong>: <code>~/.asset_bridge/inbox/&lt;dcc&gt;/*</code> (failed scripts move to <code>_failed/</code>).</li>
+        <li><strong>Heartbeat Status</strong>: <code>~/.asset_bridge/status/&lt;dcc&gt;.json</code> reports <code>last_sync</code>, <code>last_asset</code>, <code>last_error</code>, and <code>imported_total</code>.</li>
+      </ul>
+
+      <h2 id="material-types">9. <code>material-types.yaml</code></h2>
+      <p>
+        Maps material categories (<code>default</code>, <code>metal</code>, <code>glass</code>, <code>wood</code>, <code>cloth</code>, etc.) to shader inputs using placeholders such as <code>$BASE_COLOR</code>, <code>$ROUGHNESS</code>, <code>$NORMAL</code>, <code>$METALLIC</code>, <code>$AO</code>, and <code>$TRANSMISSION</code>. Editable in <strong>Settings</strong> or directly on disk.
+      </p>
+
+      <h2 id="plugin-authoring">10. Plugin &amp; Connector Authoring</h2>
+      <p>
+        Plugins are discovered from <code>./plugins/&lt;id&gt;/plugin.json</code> and <code>~/.asset_bridge/plugins/&lt;id&gt;/plugin.json</code>.
+        A plugin can add a new DCC connector, file formats, classification rules, or a custom HTML/JS visualizer.
+      </p>
+      <div class="code-block">
+<pre><code>{
+  "id": "my-custom-dcc",
+  "name": "My Custom DCC",
+  "version": "1.0.0",
+  "author": "Your Name",
+  "description": "Adds live inbox sync and material export for My DCC.",
+  "dcc": {
+    "id": "my_dcc",
+    "label": "My DCC",
+    "script_ext": "py",
+    "inbox_suffix": "_my_dcc.py",
+    "live_mode": "QTimer Inbox Watcher",
+    "detect_paths": ["~/Documents/MyDCC/scripts"],
+    "project_markers": ["project.mydcc"],
+    "install_subpath": "addons/asset_bridge",
+    "connector_file": "my_dcc_connector.py",
+    "exporter_file": "my_dcc_export.py.tpl",
+    "render_engines": ["default", "redshift"]
+  }
+}</code></pre>
+      </div>
+      <p>
+        When <code>project_markers</code> and <code>install_subpath</code> are set, Asset Bridge automatically validates user-selected project folders, resolves the install subpath, supports fallback installs, and handles 1-click uninstall with no Rust changes required. See <a href="https://github.com/Medtahersebri/asset-bridge/blob/main/docs/PLUGINS.md" target="_blank" rel="noreferrer"><code>docs/PLUGINS.md</code></a> for the full schema and template variables.
+      </p>
+
+      <h2 id="cli-reference">11. CLI &amp; Environment Variables</h2>
+      <div class="code-block">
+<pre><code># Launch borderless desktop window (starts local server if not running)
+asset_bridge desktop --port 3456 --dist gui/dist
+
+# Launch local web UI &amp; HTTP API server
+asset_bridge serve --port 3456 --dist gui/dist --library asset_bridge_library.json --type-map material-types.yaml
+
+# Scan a folder and emit JSON stubs
+asset_bridge scan --root D:\Assets --output stubs --type-map material-types.yaml
+
+# Generate standalone DCC import scripts from stubs
+asset_bridge generate --stubs-dir stubs --target blender --output generated_scripts --type-map material-types.yaml</code></pre>
+      </div>
+      <ul>
+        <li><code>ASSET_BRIDGE_LIBRARY</code>: Overrides the library JSON file path.</li>
+        <li><code>ASSET_BRIDGE_ROOT</code>: Overrides the asset root path inside generated DCC scripts for headless execution.</li>
+        <li><code>SUBSTANCE_DESIGNER_DIR</code>: Directory containing <code>sbscooker</code> and <code>sbsrender</code>.</li>
+      </ul>
+
+      <h2 id="building-from-source">12. Building from Source</h2>
+      <div class="code-block">
+<pre><code># 1. Build frontend
+npm --prefix gui ci
+npm --prefix gui run build
+
+# 2. Lint and test Rust backend
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+# 3. Build release binary
+cargo build --release</code></pre>
+      </div>
+      <p class="callout">
+        On Linux, install WebView dependencies before building: <code>sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev</code>.
+      </p>
+    </main>
+  </div>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>Asset Bridge &middot; MIT License</span>
+      <span><a href="index.html">Home</a> &middot; <a href="https://github.com/Medtahersebri/asset-bridge/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">Contributing</a> &middot; <a href="https://github.com/Medtahersebri/asset-bridge" target="_blank" rel="noreferrer">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>

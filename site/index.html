@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Asset Bridge — Local-First 3D Asset Browser &amp; DCC Bridge</title>
+  <meta name="description" content="Open-source, offline-first 3D asset browser, WebGL2 PBR material previewer, and live DCC bridge for Unreal Engine, Cinema 4D, Blender, Maya, Houdini, Unity, and Godot." />
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="index.html">
+        <img src="logo.svg" alt="Asset Bridge" />
+        <span>Asset Bridge</span>
+        <span class="badge">v0.1 Preview</span>
+      </a>
+      <nav class="nav-links">
+        <a href="docs.html">Documentation</a>
+        <a href="docs.html#plugin-authoring">Plugins</a>
+        <a href="docs.html#cli-reference">CLI &amp; API</a>
+        <a href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/Medtahersebri/asset-bridge" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="hero-eyebrow">Open Source (MIT) &middot; Rust + React + WebGL2</div>
+        <h1>Index local 3D libraries in place and send assets straight to your DCC.</h1>
+        <p>
+          Asset Bridge scans your existing drives without copying or renaming files, previews PBR materials,
+          3D models, HDRIs, and Substance graphs in WebGL2, and wires shaders directly inside Unreal Engine,
+          Cinema 4D, Blender, Maya, Houdini, Unity, and Godot.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer">
+            Download v0.1 (Pre-release)
+          </a>
+          <a class="btn" href="docs.html">Read Documentation</a>
+          <a class="btn" href="https://github.com/Medtahersebri/asset-bridge" target="_blank" rel="noreferrer">
+            View Source
+          </a>
+        </div>
+
+        <div class="downloads-grid">
+          <a class="card dl-card" href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer">
+            <div>
+              <h3>Windows</h3>
+              <p>Borderless WebView2 desktop app + Start Menu &amp; uninstaller.</p>
+            </div>
+            <span class="dl-meta">AssetBridge-Setup-1.0.0.exe</span>
+          </a>
+          <a class="card dl-card" href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer">
+            <div>
+              <h3>macOS</h3>
+              <p>App bundle packaged as DMG and PKG installer.</p>
+            </div>
+            <span class="dl-meta">.dmg / .pkg (GitHub Releases)</span>
+          </a>
+          <a class="card dl-card" href="https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1" target="_blank" rel="noreferrer">
+            <div>
+              <h3>Linux</h3>
+              <p>Debian package and portable x86_64 archive.</p>
+            </div>
+            <span class="dl-meta">.deb / .tar.gz (GitHub Releases)</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2 class="section-title">Built for real artist folders</h2>
+        <p class="section-sub">Designed to handle messy multi-terabyte drives, mixed packs, and multi-engine pipelines.</p>
+        <div class="features-grid">
+          <div class="card">
+            <h3>Zero-Copy Indexing &amp; Offline Drives</h3>
+            <p>Indexes folders in place. Keeps cached thumbnails visible when external drives are unplugged and supports 1-click relinking.</p>
+          </div>
+          <div class="card">
+            <h3>3-Tier Gatekeeper + ONNX Vision</h3>
+            <p>Filters screenshots, documents, and UI clutter using pixel/header checks plus a bundled quantized MobileCLIP2-S0 model.</p>
+          </div>
+          <div class="card">
+            <h3>WebGL2 2D &amp; 3D Inspectors</h3>
+            <p>Interactive PBR material sphere (with DirectX normal Y-flip), 3D mesh viewer (.obj/.glb/.gltf/.stl), 360&deg; HDRI skybox, and sequence scrubber.</p>
+          </div>
+          <div class="card">
+            <h3>Constant-Map Scalar Optimization</h3>
+            <p>Detects solid-color maps (such as all-black Metalness or all-white AO) and wires scalar constants in your DCC instead of loading 4K textures.</p>
+          </div>
+          <div class="card">
+            <h3>Substance &amp; Unreal Pack Support</h3>
+            <p>Cooks .sbs and renders .sbsar PBR passes via Substance Designer CLI, and indexes .uasset/.umap/.uproject packs with bounded header scans.</p>
+          </div>
+          <div class="card">
+            <h3>Extensible Plugin System</h3>
+            <p>Add new DCC connectors, file formats, classification rules, and custom visualizers by dropping a folder with plugin.json into plugins/.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2 class="section-title">Supported DCCs &amp; Render Engines</h2>
+        <p class="section-sub">Install or uninstall live connectors from Settings &rarr; Connectors, or extend with community plugins.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>DCC</th>
+                <th>Engines &amp; Workflows</th>
+                <th>Live Sync Mechanism</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Unreal Engine</strong></td>
+                <td>Master Materials (Opaque / Masked / Glass, ORM, Normal_Intensity) + Material Instances, .uasset/.uproject migration</td>
+                <td><code>init_unreal.py</code> + Slate Tick</td>
+              </tr>
+              <tr>
+                <td><strong>Cinema 4D</strong></td>
+                <td>Redshift, Arnold, Octane, Standard (Maxon Nodes API, uniform_maps, .vdb, .ies, .sbsar fallback)</td>
+                <td>User Script + <code>.pyp</code> Live Watcher</td>
+              </tr>
+              <tr>
+                <td><strong>Blender</strong></td>
+                <td>Principled BSDF (Non-Color data maps, AO mix, DirectX/OpenGL normal auto-flip, embedded alpha, .vdb, .ies)</td>
+                <td>N-Panel + <code>bpy.app.timers</code></td>
+              </tr>
+              <tr>
+                <td><strong>Maya</strong></td>
+                <td>Arnold (aiStandardSurface), Redshift, standardSurface (ORM split, alpha, .vdb, .ies)</td>
+                <td><code>userSetup.py</code> + <code>QTimer</code></td>
+              </tr>
+              <tr>
+                <td><strong>Houdini</strong></td>
+                <td>Karma / MaterialX (<code>mtlxstandard_surface</code>), Redshift, .vdb File SOP, .ies lights</td>
+                <td><code>456.py</code> + <code>QTimer</code></td>
+              </tr>
+              <tr>
+                <td><strong>Unity / Godot / 3ds Max / Substance Painter</strong></td>
+                <td>URP/HDRP, Godot 4 <code>StandardMaterial3D</code>, 3ds Max, Substance 3D Painter</td>
+                <td>Bundled community plugins</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>Asset Bridge &middot; MIT License</span>
+      <span><a href="docs.html">Documentation</a> &middot; <a href="https://github.com/Medtahersebri/asset-bridge/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">Contributing</a> &middot; <a href="https://github.com/Medtahersebri/asset-bridge" target="_blank" rel="noreferrer">GitHub</a></span>
+    </div>
+  </footer>
+</body>
+</html>
