@@ -568,5 +568,10 @@ export async function uninstallPlugin(id: string): Promise<PluginInfo[]> {
 }
 
 export async function windowAction(action: "minimize" | "maximize" | "close" | "drag"): Promise<void> {
+  const ipc = (window as unknown as { ipc?: { postMessage?: (msg: string) => void } }).ipc;
+  if (ipc?.postMessage) {
+    ipc.postMessage(action);
+    return;
+  }
   await postJson("/api/window/action", { action });
 }

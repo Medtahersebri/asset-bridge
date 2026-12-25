@@ -1140,6 +1140,9 @@ struct WindowActionRequest {
 }
 
 fn perform_window_action(action: &str) {
+    if crate::desktop::dispatch_window_action(action) {
+        return;
+    }
     #[cfg(target_os = "windows")]
     {
         #[link(name = "user32")]

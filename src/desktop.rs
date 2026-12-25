@@ -1,11 +1,48 @@
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Icon, WindowBuilder};
 use wry::WebViewBuilder;
+
+#[derive(Debug, Clone, Copy)]
+pub enum DesktopCmd {
+    Drag,
+    Minimize,
+    Maximize,
+    Close,
+}
+
+static DESKTOP_PROXY: OnceLock<Mutex<Option<EventLoopProxy<DesktopCmd>>>> = OnceLock::new();
+
+fn parse_desktop_cmd(action: &str) -> Option<DesktopCmd> {
+    match action.trim() {
+        "drag" => Some(DesktopCmd::Drag),
+        "minimize" => Some(DesktopCmd::Minimize),
+        "maximize" => Some(DesktopCmd::Maximize),
+        "close" => Some(DesktopCmd::Close),
+        _ => None,
+    }
+}
+
+/// Dispatch a window control action to the active `tao` desktop event loop, if running.
+pub fn dispatch_window_action(action: &str) -> bool {
+    let Some(cmd) = parse_desktop_cmd(action) else {
+        return false;
+    };
+    let Some(lock) = DESKTOP_PROXY.get() else {
+        return false;
+    };
+    if let Ok(guard) = lock.lock()
+        && let Some(proxy) = guard.as_ref()
+    {
+        return proxy.send_event(cmd).is_ok();
+    }
+    false
+}
 
 fn load_app_icon() -> Option<Icon> {
     let bytes = include_bytes!("../assets/logo.ico");
@@ -67,7 +104,13 @@ pub fn run_desktop(
         }
     }
 
-    let event_loop = EventLoop::new();
+    let event_loop = EventLoopBuilder::<DesktopCmd>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+    let ipc_proxy = proxy.clone();
+    if let Ok(mut guard) = DESKTOP_PROXY.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some(proxy);
+    }
+
     let mut builder = WindowBuilder::new()
         .with_title("Asset Bridge")
         .with_decorations(false)
@@ -86,17 +129,38 @@ pub fn run_desktop(
     let _webview = WebViewBuilder::new()
         .with_url(&url)
         .with_background_color((10, 11, 13, 255))
+        .with_ipc_handler(move |req| {
+            if let Some(cmd) = parse_desktop_cmd(req.body()) {
+                let _ = ipc_proxy.send_event(cmd);
+            }
+        })
         .build(&window)
         .map_err(|e| format!("Failed to create WebView: {}", e))?;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(cmd) => match cmd {
+                DesktopCmd::Drag => {
+                    let _ = window.drag_window();
+                }
+                DesktopCmd::Minimize => {
+                    window.set_minimized(true);
+                }
+                DesktopCmd::Maximize => {
+                    window.set_maximized(!window.is_maximized());
+                }
+                DesktopCmd::Close => {
+                    *control_flow = ControlFlow::Exit;
+                }
+            },
+            _ => {}
         }
     });
 }
