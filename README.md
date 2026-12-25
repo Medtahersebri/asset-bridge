@@ -8,6 +8,10 @@
 
 **[Website](https://medtahersebri.github.io/asset-bridge/)** &middot; **[Documentation](https://medtahersebri.github.io/asset-bridge/docs.html)** &middot; **[Releases (v0.1)](https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1)** &middot; **[Roadmap](ROADMAP.md)** &middot; **[Changelog](CHANGELOG.md)** &middot; **[Contributing](CONTRIBUTING.md)**
 
+<p align="center">
+  <img src="assets/screenshot.jpg" alt="Asset Bridge — Local-First 3D Asset Browser, WebGL2 PBR Previewer &amp; DCC Bridge" width="100%" />
+</p>
+
 ---
 
 ## Key Features

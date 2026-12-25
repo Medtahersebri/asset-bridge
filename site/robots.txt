@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://medtahersebri.github.io/asset-bridge/sitemap.xml

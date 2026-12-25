@@ -172,7 +172,22 @@ code, pre {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 40px;
+  margin-bottom: 32px;
+}
+
+.hero-shot {
+  margin: 0 0 32px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.hero-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .downloads-grid {
