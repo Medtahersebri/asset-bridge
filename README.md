@@ -14,6 +14,13 @@
 
 ---
 
+## Why Local-First?
+
+- **Zero-copy, offline-first**: Indexes existing Megascans, KitBash, and external drives in place without cloud accounts or copying files into a proprietary vault.
+- **Cross-platform & open source (MIT)**: Runs on Windows, macOS, and Linux, and bridges one library to Unreal Engine, Cinema 4D, Blender, Maya, Houdini, Unity, and Godot.
+
+---
+
 ## Key Features
 
 - **Zero-Copy Indexing & Offline Drive Awareness**: Indexes assets in place across multiple drives, keeps cached thumbnails available when external drives are disconnected, and highlights offline collections.
