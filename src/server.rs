@@ -1189,6 +1189,8 @@ fn pick_folder_native(initial_path: Option<&str>) -> Option<String> {
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
         let selected_clause = match valid_initial {
             Some(p) => {
                 let escaped = p.replace('\'', "''");
@@ -1201,6 +1203,7 @@ fn pick_folder_native(initial_path: Option<&str>) -> Option<String> {
         );
         if let Ok(out) = Command::new("powershell")
             .args(["-NoProfile", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
         {
             let s = String::from_utf8_lossy(&out.stdout).trim().to_string();

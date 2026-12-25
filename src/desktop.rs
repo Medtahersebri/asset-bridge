@@ -82,6 +82,29 @@ fn apply_windows_frame_style(window: &tao::window::Window) {
 #[cfg(not(target_os = "windows"))]
 fn apply_windows_frame_style(_window: &tao::window::Window) {}
 
+fn open_external_url(url: &str) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 /// Launch Asset Bridge in a borderless native desktop window backed by WebView2/WebView.
 pub fn run_desktop(
     port: u16,
@@ -133,6 +156,10 @@ pub fn run_desktop(
             if let Some(cmd) = parse_desktop_cmd(req.body()) {
                 let _ = ipc_proxy.send_event(cmd);
             }
+        })
+        .with_new_window_req_handler(|url, _| {
+            open_external_url(&url);
+            wry::NewWindowResponse::Deny
         })
         .build(&window)
         .map_err(|e| format!("Failed to create WebView: {}", e))?;

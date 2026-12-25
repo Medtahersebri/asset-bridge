@@ -22,6 +22,7 @@ export function TitleBar() {
         className="flex-1 h-full flex items-center gap-2 px-3 cursor-default"
         onMouseDown={(e) => {
           if (e.button === 0 && e.detail === 1) {
+            e.preventDefault();
             windowAction("drag").catch(() => {});
           }
         }}
