@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to Asset Bridge are documented here.
+
+## [v0.1] — 2026-12-23 (Early Preview)
+
+### Added
+- Native borderless desktop window (`asset_bridge desktop`) powered by `tao` + `wry` with integrated dark titlebar and Win32 window controls.
+- Zero-copy local folder indexing with offline drive awareness, 1-click relinking, and collection consolidation.
+- 3-tier junk gatekeeper and bundled quantized MobileCLIP2-S0 ONNX vision classifier.
+- Constant/uniform map detection (`uniform_maps`) wiring scalar parameters in DCC shaders instead of redundant textures.
+- WebGL2 2D/3D previews: PBR material sphere (with DirectX normal Y-flip), 3D mesh viewer (`.obj`, `.glb`, `.gltf`, `.stl`), 360° HDRI skybox, and image sequence scrubber.
+- Substance `.sbs` / `.sbsar` metadata parsing and Adobe Substance Designer CLI cooking/rendering.
+- Unreal Engine `.uasset` / `.umap` / `.uproject` discovery and bounded header preview extraction.
+- Live DCC connectors for Unreal Engine, Cinema 4D, Blender, Maya, and Houdini, plus bundled plugins for Unity URP/HDRP, Godot 4, 3ds Max, Substance Painter, Creator Formats, Audio Player, and Video Player.
+- Connector folder/project validation, plugin `project_markers` / `install_subpath` support, and 1-click connector uninstall (`POST /api/connectors/uninstall`).
+- Cross-platform installers/packages for Windows (`.exe`), macOS (`.dmg` / `.pkg`), and Linux (`.deb` / `.tar.gz`), plus GitHub Pages documentation site.

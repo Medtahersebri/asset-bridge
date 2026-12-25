@@ -6,6 +6,8 @@
 
 **Asset Bridge** is an offline-first 3D asset browser, classifier, and DCC bridge written in **Rust** and **React/TypeScript**. Point it at any local folder, external drive, or asset pack—without moving or renaming your files—and send PBR materials, 3D models, HDRIs, gobos, image sequences, OpenVDB volumes, IES light profiles, Substance materials (`.sbs` / `.sbsar`), and Unreal Engine packs (`.uasset` / `.umap` / `.uproject`) straight into your active 3D application.
 
+**[Website](https://medtahersebri.github.io/asset-bridge/)** &middot; **[Documentation](https://medtahersebri.github.io/asset-bridge/docs.html)** &middot; **[Releases (v0.1)](https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1)** &middot; **[Roadmap](ROADMAP.md)** &middot; **[Changelog](CHANGELOG.md)** &middot; **[Contributing](CONTRIBUTING.md)**
+
 ---
 
 ## Key Features
