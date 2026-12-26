@@ -274,7 +274,16 @@ fn test_detect_dcc_paths_filters_blender_non_numeric_and_sorts_c4d_by_year() {
 
     let fake_user = base.join("user");
     let fake_appdata = base.join("appdata");
-    let blender_root = fake_appdata.join("Blender Foundation").join("Blender");
+    let blender_root = if cfg!(target_os = "windows") {
+        fake_appdata.join("Blender Foundation").join("Blender")
+    } else if cfg!(target_os = "macos") {
+        fake_user
+            .join("Library")
+            .join("Application Support")
+            .join("Blender")
+    } else {
+        fake_user.join(".config").join("blender")
+    };
     fs::create_dir_all(blender_root.join("4.5")).unwrap();
     fs::create_dir_all(blender_root.join("5.2")).unwrap();
     fs::create_dir_all(blender_root.join("BLENDER_VERSION")).unwrap();
@@ -297,20 +306,24 @@ fn test_detect_dcc_paths_filters_blender_non_numeric_and_sorts_c4d_by_year() {
         bl.detected_path
             .as_deref()
             .unwrap()
-            .ends_with("Blender/5.2/scripts/addons"),
+            .to_lowercase()
+            .ends_with("blender/5.2/scripts/addons"),
         "expected Blender 5.2, got {:?}",
         bl.detected_path
     );
 
-    let c4d = infos.iter().find(|i| i.dcc == "cinema4d").unwrap();
-    assert!(
-        c4d.detected_path
-            .as_deref()
-            .unwrap()
-            .contains("Maxon Cinema 4D 2027_C7F976AA/library/scripts"),
-        "expected C4D 2027 GUI dir, got {:?}",
-        c4d.detected_path
-    );
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        let c4d = infos.iter().find(|i| i.dcc == "cinema4d").unwrap();
+        assert!(
+            c4d.detected_path
+                .as_deref()
+                .unwrap()
+                .contains("Maxon Cinema 4D 2027_C7F976AA/library/scripts"),
+            "expected C4D 2027 GUI dir, got {:?}",
+            c4d.detected_path
+        );
+    }
 
     // Also test connector script generation, install, and queue clearing in isolated dir
     for dcc in ["blender", "unreal", "cinema4d", "maya", "houdini"] {

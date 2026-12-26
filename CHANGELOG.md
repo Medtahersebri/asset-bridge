@@ -2,6 +2,18 @@
 
 All notable changes to Asset Bridge are documented here.
 
+## [v0.1.1] — 2026-12-26 (Early Preview)
+
+### Fixed
+- Borderless desktop window drag, minimize, maximize, and close now execute on the `tao` UI thread via `wry` IPC (`window.drag_window()`), plus system-browser handling for external links and `CREATE_NO_WINDOW` for the Windows folder picker.
+- **Add Folder to Library**, **Relink**, and **Consolidate** now open the native Windows Explorer folder picker directly.
+- UTF-8 slicing panics in `split_sequence_stem` and `split_lod_stem` on non-ASCII filenames.
+- `relink_library_source` + rescan `source_id` preservation and `LIBRARY_TX_LOCK` transaction safety.
+- Security hardening: pre-extract Zip Slip validation, `POST` `Origin` CSRF checks, path scoping on `/api/stubs` & `/api/material-types`, `validate_dcc_id`, and `sandbox="allow-scripts"` on plugin visualizers.
+- Packaged launchers now pass `--library` pointing to `~/.asset_bridge/asset_bridge_library.json` so user libraries are preserved across uninstalls and read-only installs.
+- Plugin updates now override bundled plugins; plugin DCC `render_engines` are preserved in toolbar and Settings.
+- Unreal `.uasset` cross-platform `UnrealEditor-Cmd` paths + `UseEmissiveMap` reset, Cinema 4D Redshift IES light & Arnold alpha extraction, Unity duplicate-class cleanup, Substance Painter `startup` path, and Linux `.deb` dependencies.
+
 ## [v0.1] — 2026-12-23 (Early Preview)
 
 ### Added
