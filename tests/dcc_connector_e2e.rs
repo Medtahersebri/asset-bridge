@@ -12,20 +12,24 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 struct EnvGuard {
     saved_userprofile: Option<std::ffi::OsString>,
     saved_appdata: Option<std::ffi::OsString>,
+    saved_home: Option<std::ffi::OsString>,
 }
 
 impl EnvGuard {
     fn set_temp(userprofile: &std::path::Path, appdata: &std::path::Path) -> Self {
         let saved_userprofile = std::env::var_os("USERPROFILE");
         let saved_appdata = std::env::var_os("APPDATA");
+        let saved_home = std::env::var_os("HOME");
         // SAFETY: Serialized by `ENV_LOCK` across all tests in this integration test binary.
         unsafe {
             std::env::set_var("USERPROFILE", userprofile);
             std::env::set_var("APPDATA", appdata);
+            std::env::set_var("HOME", userprofile);
         }
         Self {
             saved_userprofile,
             saved_appdata,
+            saved_home,
         }
     }
 }
@@ -41,6 +45,10 @@ impl Drop for EnvGuard {
             match &self.saved_appdata {
                 Some(v) => std::env::set_var("APPDATA", v),
                 None => std::env::remove_var("APPDATA"),
+            }
+            match &self.saved_home {
+                Some(v) => std::env::set_var("HOME", v),
+                None => std::env::remove_var("HOME"),
             }
         }
     }
