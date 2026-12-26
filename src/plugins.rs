@@ -1095,7 +1095,11 @@ mod tests {
         if let Ok(out) = tar_res
             && out.status.success()
         {
+            #[cfg(target_os = "windows")]
             return;
+        } else {
+            #[cfg(not(target_os = "windows"))]
+            panic!("tar failed to create zip archive");
         }
         #[cfg(target_os = "windows")]
         {

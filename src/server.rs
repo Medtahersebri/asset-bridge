@@ -1312,7 +1312,7 @@ fn list_directories(raw_path: &str) -> ListDirsResponse {
         .parent()
         .map(|pp| pp.to_string_lossy().replace('\\', "/"))
         .filter(|s| !s.is_empty())
-        .or_else(|| {
+        .or({
             #[cfg(target_os = "windows")]
             {
                 Some(String::new())
