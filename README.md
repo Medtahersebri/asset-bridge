@@ -8,6 +8,8 @@
 
 **[Website](https://medtahersebri.github.io/asset-bridge/)** &middot; **[Documentation](https://medtahersebri.github.io/asset-bridge/docs.html)** &middot; **[Releases (v0.1.2)](https://github.com/Medtahersebri/asset-bridge/releases/tag/v0.1.2)** &middot; **[Discord](https://discord.gg/v24VpbXdRg)** &middot; **[Roadmap](ROADMAP.md)** &middot; **[Changelog](CHANGELOG.md)** &middot; **[Contributing](CONTRIBUTING.md)**
 
+> **Early Preview (`v0.1.x`):** Asset Bridge is in active early development and built in the open. Expect rough edges, unverified edge cases on some asset packs, and evolving DCC connectors (especially on macOS and Linux). It never modifies or moves your source files unless you explicitly use Consolidate, and every bug report or `_failed/` log in [GitHub Issues](https://github.com/Medtahersebri/asset-bridge/issues) or [Discord](https://discord.gg/v24VpbXdRg) directly shapes the next release.
+
 <p align="center">
   <img src="assets/screenshot.jpg" alt="Asset Bridge — Local-First 3D Asset Browser, WebGL2 PBR Previewer &amp; DCC Bridge" width="100%" />
 </p>
