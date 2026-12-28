@@ -2,6 +2,13 @@
 
 All notable changes to Asset Bridge are documented here.
 
+## [v0.1.2] — 2026-12-28 (Early Preview)
+
+### Added
+- **In-App Update Check:** `GET /api/update-check` checks GitHub Releases (including pre-releases) against the running version, with a **Check for Updates** card in Settings and a non-blocking update pill in the title bar.
+- **Connector Diagnostics:** Added **Test** (`POST /api/connectors/test`) on connector cards to verify installed scripts/startup hooks, inbox writability, and queue counts, plus an expandable **`_failed/` Logs** viewer (`GET /api/connectors/failed`, `POST /api/connectors/failed/clear`) in Settings.
+- **Material Variation Grouping:** Added `canonical_variation_key` and `group_library_variations` (`group_variations=true` on `/api/library` & `/api/assets`) with a **Group Variations** toolbar toggle, `{N} vars` card badges, and an inspector variation switcher.
+
 ## [v0.1.1] — 2026-12-26 (Early Preview)
 
 ### Fixed
