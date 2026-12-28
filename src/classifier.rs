@@ -366,6 +366,134 @@ pub fn canonical_stem_and_rank(stem_lower: &str, ext_lower: &str) -> (String, u3
     (s, rank)
 }
 
+fn is_variation_suffix_token(tok: &str) -> bool {
+    if matches!(
+        tok,
+        "16k"
+            | "8k"
+            | "4k"
+            | "2k"
+            | "1k"
+            | "4096"
+            | "2048"
+            | "1024"
+            | "512"
+            | "256"
+            | "sm"
+            | "small"
+            | "thumb"
+            | "thumbnail"
+            | "preview"
+            | "var"
+            | "variant"
+            | "alt"
+            | "tint"
+            | "tinted"
+            | "copy"
+            | "opt"
+            | "warm"
+            | "cool"
+            | "light"
+            | "dark"
+            | "pale"
+            | "deep"
+            | "bright"
+            | "muted"
+            | "faded"
+            | "red"
+            | "blue"
+            | "green"
+            | "yellow"
+            | "orange"
+            | "purple"
+            | "pink"
+            | "brown"
+            | "black"
+            | "white"
+            | "gray"
+            | "grey"
+            | "beige"
+            | "tan"
+            | "cream"
+            | "ivory"
+            | "teal"
+            | "cyan"
+            | "olive"
+            | "ochre"
+            | "clean"
+            | "dirty"
+            | "aged"
+            | "worn"
+            | "weathered"
+            | "new"
+            | "old"
+    ) {
+        return true;
+    }
+
+    // Single-letter variant suffix (_a, _b, _c, ...)
+    if tok.len() == 1 && tok.as_bytes()[0].is_ascii_lowercase() {
+        return true;
+    }
+
+    // Short numeric variation index (_1, _01, _002)
+    if (1..=3).contains(&tok.len()) && tok.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+
+    // Prefix + digits patterns: v1, ver2, var1, variant2, alt1, lod0..lod9, tint2, copy2, opt1
+    for prefix in ["v", "ver", "var", "variant", "alt", "lod", "tint", "copy", "opt"] {
+        if let Some(rest) = tok.strip_prefix(prefix)
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+
+    // Scale multiplier tokens: 1x, 2x, 4x, ...
+    if let Some(rest) = tok.strip_suffix('x')
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+
+    false
+}
+
+/// Normalize an asset or material name into a canonical variation key by stripping
+/// trailing variation, LOD, scale, resolution, and color/tint tokens while keeping
+/// distinct base materials separate.
+pub fn canonical_variation_key(name: &str) -> String {
+    let mut cleaned = name.trim().to_lowercase();
+    for ext in [
+        ".png", ".jpg", ".jpeg", ".webp", ".tga", ".tif", ".tiff", ".exr", ".hdr", ".sbsar",
+        ".fbx", ".obj", ".glb", ".gltf", ".uasset",
+    ] {
+        if let Some(stripped) = cleaned.strip_suffix(ext) {
+            cleaned = stripped.to_string();
+            break;
+        }
+    }
+
+    let mut tokens: Vec<&str> = cleaned
+        .split(['_', '-', ' ', '.'])
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    while tokens.len() > 1 {
+        let last = *tokens.last().unwrap();
+        if is_variation_suffix_token(last) {
+            tokens.pop();
+        } else {
+            break;
+        }
+    }
+
+    tokens.join("_")
+}
+
 pub struct VisionClassifier {
     _env: ort::environment::Environment,
     session: Session,
@@ -537,6 +665,40 @@ mod tests {
         assert_eq!(b3, "sky_dome");
         assert!(r1 > r3);
         assert_eq!(r2, 10);
+    }
+
+    #[test]
+    fn test_canonical_variation_key_groups_near_duplicates_only() {
+        assert_eq!(canonical_variation_key("Brick_Wall_v1"), "brick_wall");
+        assert_eq!(canonical_variation_key("Brick_Wall_v2"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick-wall-var01"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_tint"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_alt2"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_lod0"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_lod4"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_1x"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_2x_4k"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_red"), "brick_wall");
+        assert_eq!(canonical_variation_key("brick_wall_warm"), "brick_wall");
+
+        // Distinct materials must remain separate
+        assert_ne!(
+            canonical_variation_key("brick_wall_v1"),
+            canonical_variation_key("stone_wall_v1")
+        );
+        assert_ne!(
+            canonical_variation_key("oak_plank_01"),
+            canonical_variation_key("pine_plank_01")
+        );
+        assert_ne!(
+            canonical_variation_key("metal_copper"),
+            canonical_variation_key("metal_bronze")
+        );
+        assert_ne!(
+            canonical_variation_key("red_brick"),
+            canonical_variation_key("blue_brick")
+        );
+        assert_eq!(canonical_variation_key("v1"), "v1");
     }
 
     #[test]

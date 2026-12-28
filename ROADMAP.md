@@ -6,10 +6,10 @@ Asset Bridge follows a weekly release cadence during early preview (`v0.1.x`) wh
 - [x] Borderless WebView2/WebKit desktop window (`desktop` subcommand)
 - [x] Connector folder/project validation and 1-click uninstall
 - [x] GitHub Pages site and documentation hub
-- [ ] In-app update check against GitHub Releases
-- [ ] Connector diagnostics ("Ping / Test DCC" + `_failed/` log viewer in Settings)
+- [x] In-app update check against GitHub Releases
+- [x] Connector diagnostics ("Ping / Test DCC" + `_failed/` log viewer in Settings)
 - [ ] Real-world macOS & Linux desktop window / file-picker verification
-- [ ] Duplicate and near-duplicate material variation grouping
+- [x] Duplicate and near-duplicate material variation grouping
 
 ## `v0.2` — Asset Workflows & Scale
 - [ ] Megascans / Fab / KitBash smart importers (LOD selector, foliage/decal presets)

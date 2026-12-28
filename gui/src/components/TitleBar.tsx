@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { windowAction } from "@/utils/tauri";
+import { checkForUpdates, UpdateCheckResult, windowAction } from "@/utils/tauri";
 
 export function TitleBar() {
   const [isAppWindow, setIsAppWindow] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
     if (window.location.search.includes("app=1")) {
@@ -12,6 +13,14 @@ export function TitleBar() {
       sessionStorage.getItem("ab_app_window") === "1" ||
       window.matchMedia("(display-mode: standalone)").matches;
     setIsAppWindow(active);
+
+    checkForUpdates()
+      .then((res) => {
+        if (res.update_available && res.release_url) {
+          setUpdateInfo(res);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   if (!isAppWindow) return null;
@@ -30,6 +39,18 @@ export function TitleBar() {
       >
         <img src="/logo.svg" alt="Asset Bridge" className="w-4 h-4 pointer-events-none" />
         <span className="text-[11px] font-medium text-zinc-300 tracking-tight">Asset Bridge</span>
+        {updateInfo?.update_available && updateInfo.release_url && (
+          <a
+            href={updateInfo.release_url}
+            target="_blank"
+            rel="noreferrer"
+            onMouseDown={(e) => e.stopPropagation()}
+            title={`Update available: ${updateInfo.latest_version ?? "new release"}`}
+            className="ml-1 px-2 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[10px] font-medium text-emerald-300 transition-colors"
+          >
+            Update {updateInfo.latest_version}
+          </a>
+        )}
       </div>
 
       <div className="flex items-center h-full">

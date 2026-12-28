@@ -1,5 +1,6 @@
 use crate::classifier::{
-    canonical_stem_and_rank, detect_uniform_scalar, probe_image_header, VisionClassifier,
+    canonical_stem_and_rank, canonical_variation_key, detect_uniform_scalar, probe_image_header,
+    VisionClassifier,
 };
 use crate::connectors::dcc_inbox_dir;
 pub use crate::substance::SubstanceMetadata;
@@ -106,6 +107,12 @@ pub struct LibraryItem {
     pub substance_metadata: Option<SubstanceMetadata>,
     #[serde(default)]
     pub engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variation_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variation_count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variations: Vec<LibraryItem>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -114,6 +121,162 @@ pub struct LibraryStore {
     pub sources: Vec<LibrarySource>,
     #[serde(default)]
     pub items: Vec<LibraryItem>,
+}
+
+fn strip_res_tokens_for_grouping(s: &str) -> String {
+    s.to_lowercase()
+        .split(['_', '-', ' ', '/'])
+        .filter(|tok| {
+            !matches!(
+                *tok,
+                "" | "16k" | "8k" | "4k" | "2k" | "1k" | "4096" | "2048" | "1024" | "512" | "sm" | "thumb"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn item_resolution_rank(item: &LibraryItem) -> u32 {
+    let r = item.resolution.as_deref().unwrap_or("").to_uppercase();
+    match r.as_str() {
+        "4K" => 500,
+        "2K" => 400,
+        "8K" => 350,
+        "1K" => 300,
+        "16K" => 250,
+        _ => {
+            let n = item.name.to_lowercase();
+            if n.contains("4k") {
+                500
+            } else if n.contains("2k") {
+                400
+            } else if n.contains("8k") {
+                350
+            } else if n.contains("1k") {
+                300
+            } else {
+                100
+            }
+        }
+    }
+}
+
+fn parent_dir_for_grouping(item: &LibraryItem) -> String {
+    let norm = item.relative_path.replace('\\', "/");
+    match norm.rsplit_once('/') {
+        Some((parent, _)) => strip_res_tokens_for_grouping(parent),
+        None => String::new(),
+    }
+}
+
+fn has_resolution_token(item: &LibraryItem) -> bool {
+    let combined = format!("{} {}", item.name, item.relative_path).to_lowercase();
+    combined
+        .split(['_', '-', ' ', '/', '.'])
+        .any(|tok| matches!(tok, "16k" | "8k" | "4k" | "2k" | "1k" | "4096" | "2048" | "1024" | "512" | "sm" | "thumb"))
+}
+
+/// Group 4K/8K resolution variants into a single primary item per folder/stem.
+pub fn group_library_resolutions(store: &LibraryStore) -> LibraryStore {
+    let mut bucket_order: Vec<String> = Vec::new();
+    let mut buckets: HashMap<String, Vec<LibraryItem>> = HashMap::new();
+
+    for item in &store.items {
+        let key = if !has_resolution_token(item) {
+            item.id.clone()
+        } else {
+            let parent = parent_dir_for_grouping(item);
+            let base = strip_res_tokens_for_grouping(&item.name);
+            let stem = if base.is_empty() {
+                item.name.to_lowercase()
+            } else {
+                base
+            };
+            format!("{}::{:?}::{}::{}", item.source_id, item.kind, parent, stem)
+        };
+        if !buckets.contains_key(&key) {
+            bucket_order.push(key.clone());
+        }
+        buckets.entry(key).or_default().push(item.clone());
+    }
+
+    let mut grouped = Vec::with_capacity(bucket_order.len());
+    for key in bucket_order {
+        if let Some(mut group) = buckets.remove(&key) {
+            group.sort_by(|a, b| {
+                item_resolution_rank(b)
+                    .cmp(&item_resolution_rank(a))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            grouped.push(group.remove(0));
+        }
+    }
+
+    LibraryStore {
+        sources: store.sources.clone(),
+        items: grouped,
+    }
+}
+
+/// Group duplicate and near-duplicate material/asset variations (e.g. `_v1`/`_v2`, `_var1`,
+/// `_tint`, `_alt`, `_lod0..4`, `_1x/_2x`, trailing color/variant tokens) within the same
+/// source, kind, and parent folder, attaching `variation_group`, `variation_count`, and
+/// `variations` to grouped primary items.
+pub fn group_library_variations(store: &LibraryStore) -> LibraryStore {
+    let mut bucket_order: Vec<String> = Vec::new();
+    let mut buckets: HashMap<String, (String, Vec<LibraryItem>)> = HashMap::new();
+
+    for item in &store.items {
+        let var_key = canonical_variation_key(&item.name);
+        let parent = parent_dir_for_grouping(item);
+        let bucket_key = format!(
+            "{}::{:?}::{}::{}",
+            item.source_id, item.kind, parent, var_key
+        );
+        if !buckets.contains_key(&bucket_key) {
+            bucket_order.push(bucket_key.clone());
+        }
+        buckets
+            .entry(bucket_key)
+            .or_insert_with(|| (var_key.clone(), Vec::new()))
+            .1
+            .push(item.clone());
+    }
+
+    let mut grouped = Vec::with_capacity(bucket_order.len());
+    for bucket_key in bucket_order {
+        if let Some((var_key, mut group)) = buckets.remove(&bucket_key) {
+            if group.len() == 1 {
+                grouped.push(group.remove(0));
+            } else {
+                group.sort_by(|a, b| {
+                    item_resolution_rank(b)
+                        .cmp(&item_resolution_rank(a))
+                        .then_with(|| a.name.cmp(&b.name))
+                });
+                let variations: Vec<LibraryItem> = group
+                    .iter()
+                    .map(|m| {
+                        let mut c = m.clone();
+                        c.variation_group = Some(var_key.clone());
+                        c.variation_count = None;
+                        c.variations = Vec::new();
+                        c
+                    })
+                    .collect();
+                let mut primary = group.remove(0);
+                primary.variation_group = Some(var_key);
+                primary.variation_count = Some(variations.len());
+                primary.variations = variations;
+                grouped.push(primary);
+            }
+        }
+    }
+
+    LibraryStore {
+        sources: store.sources.clone(),
+        items: grouped,
+    }
 }
 
 pub fn load_library(path: &Path) -> io::Result<LibraryStore> {
@@ -1016,6 +1179,9 @@ where
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &item_name);
         counter += 1;
@@ -1106,6 +1272,9 @@ where
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: loc.engine_version,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &stem);
         counter += 1;
@@ -1315,6 +1484,9 @@ where
             uniform_maps: HashMap::new(),
             substance_metadata,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &item_name);
         counter += 1;
@@ -1383,6 +1555,9 @@ where
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &item_name);
         counter += 1;
@@ -1493,6 +1668,9 @@ where
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &item_name);
         counter += 1;
@@ -1636,6 +1814,9 @@ type SeqGroupMap = HashMap<(PathBuf, String, String), Vec<(u64, usize, PathBuf)>
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &item_name);
         counter += 1;
@@ -1852,6 +2033,9 @@ type ImageGroupMap = HashMap<(PathBuf, String), Vec<(u32, String, PathBuf)>>;
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         });
         on_progress(new_items.len(), 0, &item_name);
         counter += 1;
@@ -2837,6 +3021,9 @@ mod tests {
                     uniform_maps: HashMap::new(),
                     substance_metadata: None,
                     engine_version: None,
+                    variation_group: None,
+                    variation_count: None,
+                    variations: Vec::new(),
                 },
                 LibraryItem {
                     id: "item-2".to_string(),
@@ -2868,6 +3055,9 @@ mod tests {
                     uniform_maps: HashMap::new(),
                     substance_metadata: None,
                     engine_version: None,
+                    variation_group: None,
+                    variation_count: None,
+                    variations: Vec::new(),
                 },
             ],
         };
@@ -2934,6 +3124,9 @@ mod tests {
             uniform_maps: HashMap::new(),
             substance_metadata: None,
             engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: Vec::new(),
         };
 
         let store = LibraryStore {
@@ -2975,5 +3168,74 @@ mod tests {
         assert!(!c.favorite);
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_group_library_variations_groups_near_duplicates_without_false_merges() {
+        let make = |id: &str, name: &str, rel: &str| LibraryItem {
+            id: id.to_string(),
+            source_id: "src-1".to_string(),
+            name: name.to_string(),
+            kind: AssetKind::Material,
+            root_path: "E:/Assets".to_string(),
+            mesh: rel.to_string(),
+            relative_path: rel.to_string(),
+            material_type: "brick".to_string(),
+            tags: vec![],
+            preview_image: None,
+            texture_overrides: HashMap::new(),
+            pass_config: PassConfig::default(),
+            favorite: false,
+            frame_count: None,
+            sequence_frames: vec![],
+            pack_name: None,
+            lod_variants: vec![],
+            uproject_path: None,
+            uasset_package: None,
+            format_ext: None,
+            resolution: Some("4K".to_string()),
+            width: None,
+            height: None,
+            classification_confidence: None,
+            classification_source: None,
+            user_locked: false,
+            uniform_maps: HashMap::new(),
+            substance_metadata: None,
+            engine_version: None,
+            variation_group: None,
+            variation_count: None,
+            variations: vec![],
+        };
+
+        let store = LibraryStore {
+            sources: vec![],
+            items: vec![
+                make("1", "Brick_Wall_v1", "Materials/Brick_Wall_v1"),
+                make("2", "Brick_Wall_v2", "Materials/Brick_Wall_v2"),
+                make("3", "Brick_Wall_tint", "Materials/Brick_Wall_tint"),
+                make("4", "Stone_Wall_v1", "Materials/Stone_Wall_v1"),
+                make("5", "Brick_Wall_v1", "OtherPack/Brick_Wall_v1"),
+            ],
+        };
+
+        let grouped = group_library_variations(&store);
+        assert_eq!(grouped.items.len(), 3);
+
+        let brick = grouped
+            .items
+            .iter()
+            .find(|i| i.variation_group.as_deref() == Some("brick_wall"))
+            .unwrap();
+        assert_eq!(brick.variation_count, Some(3));
+        assert_eq!(brick.variations.len(), 3);
+
+        let stone = grouped.items.iter().find(|i| i.id == "4").unwrap();
+        assert_eq!(stone.variation_group, None);
+        assert_eq!(stone.variation_count, None);
+        assert!(stone.variations.is_empty());
+
+        let other_pack = grouped.items.iter().find(|i| i.id == "5").unwrap();
+        assert_eq!(other_pack.variation_group, None);
+        assert!(other_pack.variations.is_empty());
     }
 }

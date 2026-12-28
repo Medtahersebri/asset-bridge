@@ -285,6 +285,9 @@ export interface LibraryItem {
   uniform_maps?: Record<string, number>;
   substance_metadata?: SubstanceMetadata | null;
   engine_version?: string | null;
+  variation_group?: string | null;
+  variation_count?: number | null;
+  variations?: LibraryItem[];
 }
 
 export interface LibraryStore {
@@ -474,6 +477,49 @@ export async function clearConnectorQueue(dcc: string): Promise<{ ok: boolean }>
   return postJson<{ ok: boolean }>("/api/connectors/clear-queue", { dcc });
 }
 
+export interface ConnectorTestResult {
+  ok: boolean;
+  dcc: string;
+  installed: boolean;
+  installed_paths: string[];
+  inbox_dir: string;
+  inbox_writable: boolean;
+  pending_count: number;
+  failed_count: number;
+  message: string;
+}
+
+export interface FailedLogEntry {
+  dcc: string;
+  filename: string;
+  modified_ms: number;
+  size: number;
+  preview: string;
+}
+
+export async function testConnector(dcc: string, targetPath?: string): Promise<ConnectorTestResult> {
+  return postJson<ConnectorTestResult>("/api/connectors/test", {
+    dcc,
+    target_path: targetPath || undefined,
+  });
+}
+
+export async function fetchFailedConnectorLogs(dcc?: string, limit = 50): Promise<FailedLogEntry[]> {
+  const params = new URLSearchParams();
+  if (dcc) params.set("dcc", dcc);
+  if (limit) params.set("limit", String(limit));
+  const qs = params.toString();
+  const resp = await fetch(`/api/connectors/failed${qs ? `?${qs}` : ""}`);
+  if (!resp.ok) throw new Error("Failed to load _failed/ logs");
+  return resp.json();
+}
+
+export async function clearFailedConnectorLogs(dcc?: string): Promise<{ ok: boolean; cleared: number }> {
+  return postJson<{ ok: boolean; cleared: number }>("/api/connectors/failed/clear", {
+    dcc: dcc || undefined,
+  });
+}
+
 export interface PluginVisualizerDef {
   file: string;
   title: string;
@@ -574,4 +620,21 @@ export async function windowAction(action: "minimize" | "maximize" | "close" | "
     return;
   }
   await postJson("/api/window/action", { action });
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url: string | null;
+  release_name: string | null;
+  published_at: string | null;
+  notes: string | null;
+  error: string | null;
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  const resp = await fetch("/api/update-check");
+  if (!resp.ok) throw new Error("Failed to check for updates");
+  return resp.json();
 }

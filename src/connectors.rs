@@ -568,6 +568,28 @@ pub struct UninstallConnectorResult {
     pub message: String,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ConnectorTestResult {
+    pub ok: bool,
+    pub dcc: String,
+    pub installed: bool,
+    pub installed_paths: Vec<String>,
+    pub inbox_dir: String,
+    pub inbox_writable: bool,
+    pub pending_count: usize,
+    pub failed_count: usize,
+    pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct FailedLogEntry {
+    pub dcc: String,
+    pub filename: String,
+    pub modified_ms: u64,
+    pub size: u64,
+    pub preview: String,
+}
+
 /// Generate the connector Python script for a given DCC.
 pub fn connector_script_for_dcc(dcc: &str) -> io::Result<String> {
     let inbox = dcc_inbox_dir(dcc).to_string_lossy().replace('\\', "/");
@@ -1218,13 +1240,8 @@ fn strip_hook_block(file_path: &Path, marker: &str) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Uninstall an installed Asset Bridge connector script/addon and its startup hooks.
-pub fn uninstall_connector(
-    dcc: &str,
-    target_dir: Option<&Path>,
-) -> io::Result<UninstallConnectorResult> {
-    validate_dcc_id(dcc)?;
-    let connector_filename = crate::plugins::plugin_dcc_info(dcc)
+fn connector_filename_for_dcc(dcc: &str) -> String {
+    crate::plugins::plugin_dcc_info(dcc)
         .and_then(|(_, d)| {
             Path::new(&d.connector_file)
                 .file_name()
@@ -1232,8 +1249,10 @@ pub fn uninstall_connector(
                 .filter(|s| !s.is_empty())
                 .map(|s| s.to_string())
         })
-        .unwrap_or_else(|| "asset_bridge_connector.py".to_string());
+        .unwrap_or_else(|| "asset_bridge_connector.py".to_string())
+}
 
+fn candidate_connector_dirs(dcc: &str, target_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(dir) = target_dir.filter(|p| !p.as_os_str().is_empty()) {
         dirs.push(dir.to_path_buf());
@@ -1251,6 +1270,321 @@ pub fn uninstall_connector(
     if !dirs.contains(&fallback_dir) {
         dirs.push(fallback_dir);
     }
+    dirs
+}
+
+fn collect_installed_connector_paths(dcc: &str, dirs: &[PathBuf]) -> Vec<String> {
+    let connector_filename = connector_filename_for_dcc(dcc);
+    let mut paths: Vec<String> = Vec::new();
+    let mut push_unique = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        if !paths.contains(&s) {
+            paths.push(s);
+        }
+    };
+
+    for dir in dirs {
+        let script_path = dir.join(&connector_filename);
+        if script_path.is_file() {
+            push_unique(&script_path);
+        }
+
+        if dcc == "unreal" {
+            let init_path = dir.join("init_unreal.py");
+            if init_path.is_file()
+                && fs::read_to_string(&init_path)
+                    .map(|c| c.contains("asset_bridge_connector"))
+                    .unwrap_or(false)
+            {
+                push_unique(&init_path);
+            }
+        } else if dcc == "maya" {
+            let us_path = dir.join("userSetup.py");
+            if us_path.is_file()
+                && fs::read_to_string(&us_path)
+                    .map(|c| c.contains("asset_bridge_connector"))
+                    .unwrap_or(false)
+            {
+                push_unique(&us_path);
+            }
+        } else if dcc == "houdini" {
+            let startup = dir.join("456.py");
+            if startup.is_file()
+                && fs::read_to_string(&startup)
+                    .map(|c| c.contains("asset_bridge_connector"))
+                    .unwrap_or(false)
+            {
+                push_unique(&startup);
+            }
+        } else if dcc == "cinema4d"
+            && let Some(c4d_root) = infer_c4d_root_from_scripts(dir)
+        {
+            let pyp_path = c4d_root
+                .join("plugins")
+                .join("AssetBridge")
+                .join("asset_bridge_live.pyp");
+            if pyp_path.is_file() {
+                push_unique(&pyp_path);
+            }
+        }
+    }
+    paths
+}
+
+fn check_dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    if fs::read_dir(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(".ab_ping_{}.tmp", std::process::id()));
+    if fs::write(&probe, b"ping").is_err() {
+        return false;
+    }
+    let _ = fs::remove_file(&probe);
+    true
+}
+
+fn count_all_files(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .count()
+}
+
+fn all_known_dcc_ids() -> Vec<String> {
+    let mut ids: Vec<String> = vec![
+        "blender".to_string(),
+        "unreal".to_string(),
+        "cinema4d".to_string(),
+        "maya".to_string(),
+        "houdini".to_string(),
+    ];
+    for plugin in crate::plugins::load_enabled_plugins() {
+        if let Some(dcc) = plugin.manifest.dcc
+            && !ids.contains(&dcc.id)
+        {
+            ids.push(dcc.id);
+        }
+    }
+    ids
+}
+
+/// Test connector installation files and inbox readability/writability for a DCC.
+pub fn test_connector_with_dirs(
+    dcc: &str,
+    target_dir: Option<&Path>,
+    inbox: &Path,
+) -> io::Result<ConnectorTestResult> {
+    validate_dcc_id(dcc)?;
+    let dirs = candidate_connector_dirs(dcc, target_dir);
+    let installed_paths = collect_installed_connector_paths(dcc, &dirs);
+    let installed = !installed_paths.is_empty();
+    let inbox_writable = check_dir_writable(inbox);
+    let ext = crate::plugins::plugin_script_extension(dcc).unwrap_or_else(|| "py".to_string());
+    let pending_count = count_inbox_files(inbox, &ext);
+    let failed_count = count_all_files(&inbox.join("_failed"));
+    let inbox_dir = inbox.to_string_lossy().replace('\\', "/");
+    let ok = installed && inbox_writable;
+    let label = dcc_display_name(dcc);
+    let message = match (installed, inbox_writable) {
+        (true, true) => format!(
+            "{} connector is installed ({} file{}) and inbox is writable ({} pending, {} failed).",
+            label,
+            installed_paths.len(),
+            if installed_paths.len() == 1 { "" } else { "s" },
+            pending_count,
+            failed_count
+        ),
+        (false, true) => format!(
+            "{} connector script not found, but inbox is writable ({} pending, {} failed).",
+            label, pending_count, failed_count
+        ),
+        (true, false) => format!(
+            "{} connector is installed, but inbox directory is not writable: {}",
+            label, inbox_dir
+        ),
+        (false, false) => format!(
+            "{} connector script not found and inbox directory is not writable: {}",
+            label, inbox_dir
+        ),
+    };
+
+    Ok(ConnectorTestResult {
+        ok,
+        dcc: dcc.to_string(),
+        installed,
+        installed_paths,
+        inbox_dir,
+        inbox_writable,
+        pending_count,
+        failed_count,
+        message,
+    })
+}
+
+/// Test connector installation and inbox health for the given DCC.
+pub fn test_connector(dcc: &str, target_path: Option<&Path>) -> io::Result<ConnectorTestResult> {
+    validate_dcc_id(dcc)?;
+    test_connector_with_dirs(dcc, target_path, &dcc_inbox_dir(dcc))
+}
+
+fn read_preview_snippet(path: &Path, max_bytes: usize, max_chars: usize) -> String {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    let _ = file.take(max_bytes as u64).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let truncated: String = trimmed.chars().take(max_chars).collect();
+        format!("{}...", truncated.trim_end())
+    }
+}
+
+/// List failed payload entries in a specific `_failed/` directory, newest first.
+pub fn list_failed_entries_in(
+    dcc: &str,
+    failed_dir: &Path,
+    limit: usize,
+) -> Vec<FailedLogEntry> {
+    if !failed_dir.is_dir() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(failed_dir) else {
+        return Vec::new();
+    };
+    let mut items: Vec<FailedLogEntry> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file() {
+                return None;
+            }
+            let filename = path.file_name()?.to_string_lossy().to_string();
+            let meta = fs::metadata(&path).ok()?;
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let preview = read_preview_snippet(&path, 4096, 400);
+            Some(FailedLogEntry {
+                dcc: dcc.to_string(),
+                filename,
+                modified_ms,
+                size: meta.len(),
+                preview,
+            })
+        })
+        .collect();
+
+    items.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.filename.cmp(&b.filename))
+    });
+    if limit > 0 && items.len() > limit {
+        items.truncate(limit);
+    }
+    items
+}
+
+/// List recent `_failed/` entries for a specific DCC or across all known DCCs.
+pub fn list_failed_connector_logs(
+    dcc: Option<&str>,
+    limit: usize,
+) -> io::Result<Vec<FailedLogEntry>> {
+    let cap = if limit == 0 { 50 } else { limit };
+    if let Some(d) = dcc.map(str::trim).filter(|s| !s.is_empty()) {
+        validate_dcc_id(d)?;
+        let failed_dir = dcc_inbox_dir(d).join("_failed");
+        return Ok(list_failed_entries_in(d, &failed_dir, cap));
+    }
+
+    let mut all = Vec::new();
+    for id in all_known_dcc_ids() {
+        let failed_dir = dcc_inbox_dir(&id).join("_failed");
+        all.extend(list_failed_entries_in(&id, &failed_dir, cap));
+    }
+    all.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.filename.cmp(&b.filename))
+    });
+    if all.len() > cap {
+        all.truncate(cap);
+    }
+    Ok(all)
+}
+
+/// Remove all files inside a `_failed/` directory and return the count removed.
+pub fn clear_failed_in(failed_dir: &Path) -> io::Result<usize> {
+    if !failed_dir.is_dir() {
+        return Ok(0);
+    }
+    let mut removed = 0usize;
+    for entry in fs::read_dir(failed_dir)?.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            fs::remove_file(&p)?;
+            removed += 1;
+        } else if p.is_dir() {
+            fs::remove_dir_all(&p)?;
+            removed += 1;
+        }
+    }
+    let _ = fs::remove_dir(failed_dir);
+    Ok(removed)
+}
+
+/// Clear `_failed/` logs for a specific DCC or across all known DCCs.
+pub fn clear_failed_connector_logs(dcc: Option<&str>) -> io::Result<usize> {
+    let reset_status_error = |id: &str| {
+        let status_path = dcc_status_file(id);
+        if status_path.exists() {
+            let mut st = read_connector_status(id);
+            if st.last_error.is_some() {
+                st.last_error = None;
+                if let Ok(json) = serde_json::to_string_pretty(&st) {
+                    let _ = fs::write(status_path, json);
+                }
+            }
+        }
+    };
+
+    if let Some(d) = dcc.map(str::trim).filter(|s| !s.is_empty()) {
+        validate_dcc_id(d)?;
+        let count = clear_failed_in(&dcc_inbox_dir(d).join("_failed"))?;
+        reset_status_error(d);
+        return Ok(count);
+    }
+
+    let mut total = 0usize;
+    for id in all_known_dcc_ids() {
+        total += clear_failed_in(&dcc_inbox_dir(&id).join("_failed"))?;
+        reset_status_error(&id);
+    }
+    Ok(total)
+}
+
+/// Uninstall an installed Asset Bridge connector script/addon and its startup hooks.
+pub fn uninstall_connector(
+    dcc: &str,
+    target_dir: Option<&Path>,
+) -> io::Result<UninstallConnectorResult> {
+    validate_dcc_id(dcc)?;
+    let connector_filename = connector_filename_for_dcc(dcc);
+    let dirs = candidate_connector_dirs(dcc, target_dir);
 
     let mut removed_paths: Vec<String> = Vec::new();
     for dir in dirs {
@@ -2158,6 +2492,79 @@ mod tests {
         uninstall_connector("cinema4d", Some(&c4d_scripts)).unwrap();
         assert!(!c4d_scripts.join("asset_bridge_connector.py").exists());
         assert!(!pyp_dir.exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_connector_diagnostics_checks_install_and_inbox() {
+        let base = std::env::temp_dir().join(format!("ab_diag_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let ue_dir = base.join("UnrealPython");
+        let inbox = base.join("inbox_unreal");
+        fs::create_dir_all(&inbox).unwrap();
+
+        // Not installed yet, inbox writable, 0 pending/failed
+        let before = test_connector_with_dirs("unreal", Some(&ue_dir), &inbox).unwrap();
+        assert!(!before.installed);
+        assert!(before.inbox_writable);
+        assert!(!before.ok);
+        assert_eq!(before.pending_count, 0);
+        assert_eq!(before.failed_count, 0);
+
+        // Install connector and seed pending + failed payloads
+        install_connector("unreal", &ue_dir).unwrap();
+        fs::write(inbox.join("asset_a.py"), "print('pending')").unwrap();
+        fs::create_dir_all(inbox.join("_failed")).unwrap();
+        fs::write(inbox.join("_failed").join("bad.py"), "raise RuntimeError('boom')").unwrap();
+
+        let after = test_connector_with_dirs("unreal", Some(&ue_dir), &inbox).unwrap();
+        assert!(after.installed);
+        assert!(after.inbox_writable);
+        assert!(after.ok);
+        assert!(!after.installed_paths.is_empty());
+        assert_eq!(after.pending_count, 1);
+        assert_eq!(after.failed_count, 1);
+        assert!(after.message.contains("writable"));
+
+        // Ensure ping probe left no .tmp files behind
+        let tmp_leftovers: Vec<_> = fs::read_dir(&inbox)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".ab_ping_"))
+            .collect();
+        assert!(tmp_leftovers.is_empty());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_failed_logs_list_and_clear() {
+        let base = std::env::temp_dir().join(format!("ab_failed_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let failed_dir = base.join("_failed");
+        fs::create_dir_all(&failed_dir).unwrap();
+
+        let long_payload = "x".repeat(500);
+        fs::write(failed_dir.join("first.py"), "import bpy\nraise ValueError('bad mat')").unwrap();
+        fs::write(failed_dir.join("long.py"), &long_payload).unwrap();
+
+        let entries = list_failed_entries_in("blender", &failed_dir, 10);
+        assert_eq!(entries.len(), 2);
+        let first = entries.iter().find(|e| e.filename == "first.py").unwrap();
+        assert_eq!(first.dcc, "blender");
+        assert!(first.preview.contains("bad mat"));
+        assert!(first.size > 0);
+
+        let long_entry = entries.iter().find(|e| e.filename == "long.py").unwrap();
+        assert!(long_entry.preview.ends_with("..."));
+        assert!(long_entry.preview.len() <= 403);
+
+        let cleared = clear_failed_in(&failed_dir).unwrap();
+        assert_eq!(cleared, 2);
+        assert!(list_failed_entries_in("blender", &failed_dir, 10).is_empty());
+        assert_eq!(clear_failed_in(&failed_dir).unwrap(), 0);
 
         let _ = fs::remove_dir_all(&base);
     }

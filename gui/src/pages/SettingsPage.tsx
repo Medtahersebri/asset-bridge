@@ -1,9 +1,26 @@
 import { useEffect, useState } from "react";
-import { IconCheck, IconFolder, IconPlugConnected, IconPuzzle } from "@tabler/icons-react";
 import {
+  IconActivity,
+  IconAlertTriangle,
+  IconCheck,
+  IconChevronDown,
+  IconChevronRight,
+  IconDownload,
+  IconFolder,
+  IconPlugConnected,
+  IconPuzzle,
+  IconRefresh,
+  IconTrash,
+} from "@tabler/icons-react";
+import {
+  checkForUpdates,
   clearConnectorQueue,
+  clearFailedConnectorLogs,
   ConnectorInfo,
+  ConnectorTestResult,
+  FailedLogEntry,
   fetchConnectors,
+  fetchFailedConnectorLogs,
   fetchPluginRegistry,
   fetchPlugins,
   installConnector,
@@ -16,8 +33,10 @@ import {
   RegistryPluginEntry,
   saveSettings,
   SettingsState,
+  testConnector,
   togglePlugin,
   uninstallPlugin,
+  UpdateCheckResult,
 } from "@/utils/tauri";
 import { FolderPickerModal } from "@/components/FolderPickerModal";
 
@@ -45,6 +64,16 @@ export function SettingsPage() {
   const [paths, setPaths] = useState<Record<string, string>>({});
   const [installMsg, setInstallMsg] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [pickerDcc, setPickerDcc] = useState<string | null>(null);
+  const [testingDcc, setTestingDcc] = useState<string | null>(null);
+  const [diagResults, setDiagResults] = useState<Record<string, ConnectorTestResult>>({});
+  const [failedOpen, setFailedOpen] = useState(false);
+  const [failedFilterDcc, setFailedFilterDcc] = useState<string>("");
+  const [failedLogs, setFailedLogs] = useState<FailedLogEntry[]>([]);
+  const [failedLoading, setFailedLoading] = useState(false);
+  const [failedError, setFailedError] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const refreshConnectors = () => {
     fetchConnectors()
@@ -74,7 +103,26 @@ export function SettingsPage() {
     refreshConnectors();
     fetchPlugins().then(setPlugins).catch(() => {});
     fetchPluginRegistry().then(setRegistry).catch(() => {});
+    checkForUpdates()
+      .then((res) => setUpdateInfo(res))
+      .catch(() => {});
   }, []);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    try {
+      const res = await checkForUpdates();
+      setUpdateInfo(res);
+      if (res.error) {
+        setUpdateError(res.error);
+      }
+    } catch (err: any) {
+      setUpdateError(err?.message || "Failed to check for updates");
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
 
   const update = (key: keyof SettingsState, value: any) => {
     setSettings((prev) => {
@@ -134,6 +182,49 @@ export function SettingsPage() {
         ...prev,
         [dcc]: { ok: false, text: err?.message || "Clear failed" },
       }));
+    }
+  };
+
+  const handleTestConnector = async (dcc: string) => {
+    setTestingDcc(dcc);
+    try {
+      const res = await testConnector(dcc, paths[dcc]);
+      setDiagResults((prev) => ({ ...prev, [dcc]: res }));
+      refreshConnectors();
+    } catch (err: any) {
+      setInstallMsg((prev) => ({
+        ...prev,
+        [dcc]: { ok: false, text: err?.message || "Connector test failed" },
+      }));
+    } finally {
+      setTestingDcc(null);
+    }
+  };
+
+  const refreshFailedLogs = async (dccFilter = failedFilterDcc) => {
+    setFailedLoading(true);
+    setFailedError(null);
+    try {
+      const entries = await fetchFailedConnectorLogs(dccFilter || undefined, 50);
+      setFailedLogs(entries);
+    } catch (err: any) {
+      setFailedError(err?.message || "Failed to load _failed/ logs");
+    } finally {
+      setFailedLoading(false);
+    }
+  };
+
+  const handleClearFailedLogs = async () => {
+    setFailedLoading(true);
+    setFailedError(null);
+    try {
+      await clearFailedConnectorLogs(failedFilterDcc || undefined);
+      setFailedLogs([]);
+      refreshConnectors();
+    } catch (err: any) {
+      setFailedError(err?.message || "Failed to clear _failed/ logs");
+    } finally {
+      setFailedLoading(false);
     }
   };
 
@@ -374,6 +465,66 @@ export function SettingsPage() {
             className="w-4 h-4 accent-zinc-100"
           />
         </label>
+      </div>
+
+      <div className="p-5 rounded-lg border border-white/[0.06] bg-[#121419] space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-zinc-100">Updates</h2>
+            <p className="text-xs text-zinc-500">
+              Current version:{" "}
+              <span className="font-mono text-zinc-300">
+                v{updateInfo?.current_version || "1.0.0"}
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkingUpdates}
+            onClick={handleCheckUpdates}
+            className="px-3 py-1.5 bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 border border-white/[0.08] rounded-md text-xs text-zinc-200 flex items-center gap-1.5"
+          >
+            <IconRefresh size={13} className={checkingUpdates ? "animate-spin" : ""} />
+            {checkingUpdates ? "Checking..." : "Check for Updates"}
+          </button>
+        </div>
+
+        {updateError ? (
+          <div className="text-xs text-amber-400/90">
+            Could not check for updates: {updateError}
+          </div>
+        ) : updateInfo?.error ? (
+          <div className="text-xs text-amber-400/90">
+            Could not check for updates: {updateInfo.error}
+          </div>
+        ) : updateInfo?.update_available ? (
+          <div className="p-3 rounded-md bg-emerald-950/40 border border-emerald-800/40 flex items-center justify-between gap-3 flex-wrap">
+            <div className="space-y-0.5">
+              <div className="text-xs font-medium text-emerald-300">
+                Update available: {updateInfo.latest_version}
+              </div>
+              {updateInfo.release_name && (
+                <div className="text-[11px] text-zinc-400">{updateInfo.release_name}</div>
+              )}
+            </div>
+            {updateInfo.release_url && (
+              <a
+                href={updateInfo.release_url}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 rounded-md text-xs font-medium text-emerald-200 flex items-center gap-1.5"
+              >
+                <IconDownload size={13} />
+                Download Update
+              </a>
+            )}
+          </div>
+        ) : updateInfo ? (
+          <div className="text-xs text-zinc-400">
+            You&apos;re up to date
+            {updateInfo.latest_version ? ` (latest: ${updateInfo.latest_version})` : ""}.
+          </div>
+        ) : null}
       </div>
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -760,6 +911,15 @@ export function SettingsPage() {
                   >
                     {c.installed ? "Reinstall" : "Install"}
                   </button>
+                  <button
+                    type="button"
+                    disabled={testingDcc === c.dcc}
+                    onClick={() => handleTestConnector(c.dcc)}
+                    className="px-2.5 py-1.5 bg-white/[0.04] hover:bg-white/[0.09] disabled:opacity-40 border border-white/[0.08] rounded-md text-xs text-zinc-200 flex items-center gap-1"
+                  >
+                    <IconActivity size={13} />
+                    {testingDcc === c.dcc ? "Testing..." : "Test"}
+                  </button>
                   <a
                     href={`/api/connectors/script?dcc=${c.dcc}`}
                     download={
@@ -794,6 +954,35 @@ export function SettingsPage() {
                 </ol>
               )}
 
+              {diagResults[c.dcc] && (
+                <div
+                  className={`p-2.5 rounded border text-[11px] space-y-1 ${
+                    diagResults[c.dcc].ok
+                      ? "bg-emerald-950/30 border-emerald-800/40 text-emerald-200"
+                      : "bg-amber-950/30 border-amber-800/40 text-amber-200"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">
+                      {diagResults[c.dcc].ok ? "Diagnostics: Healthy" : "Diagnostics: Attention Needed"}
+                    </span>
+                    <span className="text-[10px] opacity-80">
+                      {diagResults[c.dcc].pending_count} pending / {diagResults[c.dcc].failed_count} failed
+                    </span>
+                  </div>
+                  <div className="text-[10px] opacity-90">{diagResults[c.dcc].message}</div>
+                  <div className="text-[10px] font-mono opacity-75 break-all">
+                    Inbox ({diagResults[c.dcc].inbox_writable ? "writable" : "not writable"}):{" "}
+                    {diagResults[c.dcc].inbox_dir}
+                  </div>
+                  {diagResults[c.dcc].installed_paths.length > 0 && (
+                    <div className="text-[10px] font-mono opacity-75 break-all">
+                      Installed: {diagResults[c.dcc].installed_paths.join(", ")}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {installMsg[c.dcc] && (
                 <div
                   className={`text-[11px] break-all ${
@@ -807,6 +996,136 @@ export function SettingsPage() {
             );
           })}
         </div>
+      </div>
+
+      {/* Expandable _failed/ Logs Viewer */}
+      <div className="p-5 rounded-lg border border-white/[0.06] bg-[#121419] space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !failedOpen;
+              setFailedOpen(next);
+              if (next) {
+                refreshFailedLogs(failedFilterDcc);
+              }
+            }}
+            className="flex items-center gap-2 text-left group"
+          >
+            {failedOpen ? (
+              <IconChevronDown size={16} className="text-zinc-400" />
+            ) : (
+              <IconChevronRight size={16} className="text-zinc-400" />
+            )}
+            <IconAlertTriangle size={16} className="text-amber-400/80" />
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-medium text-zinc-100 group-hover:text-white">
+                  <span className="font-mono">_failed/</span> Logs
+                </h2>
+                {(() => {
+                  const totalFailed = connectors.reduce((sum, item) => sum + item.failed_count, 0);
+                  return totalFailed > 0 ? (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-950/60 border border-red-800/50 text-red-300">
+                      {totalFailed}
+                    </span>
+                  ) : null;
+                })()}
+              </div>
+              <p className="text-xs text-zinc-500">
+                Inspect failed DCC import payloads without digging in ~/.asset_bridge/inbox
+              </p>
+            </div>
+          </button>
+
+          {failedOpen && (
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Filter failed logs by DCC"
+                value={failedFilterDcc}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setFailedFilterDcc(val);
+                  refreshFailedLogs(val);
+                }}
+                className="px-2.5 py-1 border rounded-md text-xs text-zinc-200"
+              >
+                <option value="">All DCCs</option>
+                {dccOptions.map((opt) => (
+                  <option key={opt.dcc} value={opt.dcc}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={failedLoading}
+                onClick={() => refreshFailedLogs(failedFilterDcc)}
+                className="px-2.5 py-1 bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-40 border border-white/[0.08] rounded-md text-xs text-zinc-200 flex items-center gap-1"
+              >
+                <IconRefresh size={13} />
+                Refresh
+              </button>
+              <button
+                type="button"
+                disabled={failedLoading || failedLogs.length === 0}
+                onClick={handleClearFailedLogs}
+                className="px-2.5 py-1 bg-white/[0.04] hover:bg-red-950/60 disabled:opacity-40 border border-white/[0.08] hover:border-red-800/60 rounded-md text-xs text-zinc-300 hover:text-red-300 flex items-center gap-1"
+              >
+                <IconTrash size={13} />
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+
+        {failedOpen && (
+          <div className="space-y-2.5 pt-1">
+            {failedError && (
+              <div className="px-3 py-2 rounded bg-red-950/50 border border-red-800/50 text-red-300 text-xs">
+                {failedError}
+              </div>
+            )}
+            {failedLoading ? (
+              <div className="text-xs text-zinc-500 py-2">Loading _failed/ entries...</div>
+            ) : failedLogs.length === 0 ? (
+              <div className="text-xs text-zinc-500 py-2">
+                No failed DCC payloads found in <span className="font-mono">_failed/</span>.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {failedLogs.map((entry) => (
+                  <div
+                    key={`${entry.dcc}:${entry.filename}`}
+                    className="p-3 rounded-md border border-white/[0.06] bg-[#0c0d10] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.07] text-zinc-300 uppercase">
+                          {entry.dcc}
+                        </span>
+                        <span className="text-xs font-mono text-zinc-200 truncate">
+                          {entry.filename}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-zinc-500 shrink-0">
+                        {entry.modified_ms > 0
+                          ? new Date(entry.modified_ms).toLocaleString()
+                          : "Unknown time"}{" "}
+                        · {entry.size} B
+                      </div>
+                    </div>
+                    {entry.preview && (
+                      <pre className="text-[11px] font-mono text-zinc-400 bg-black/30 p-2 rounded border border-white/[0.04] overflow-x-auto whitespace-pre-wrap break-all">
+                        {entry.preview}
+                      </pre>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
         </div>
       </div>

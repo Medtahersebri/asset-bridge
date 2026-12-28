@@ -163,6 +163,45 @@ function canonicalGroupKey(item: LibraryItem): string {
   return `${item.source_id}::${item.kind}::${parentDir}::${base || item.name.toLowerCase()}`;
 }
 
+const VARIATION_SUFFIX_WORDS = new Set([
+  "16k", "8k", "4k", "2k", "1k", "4096", "2048", "1024", "512", "256",
+  "sm", "small", "thumb", "thumbnail", "preview",
+  "var", "variant", "alt", "tint", "tinted", "copy", "opt",
+  "warm", "cool", "light", "dark", "pale", "deep", "bright", "muted", "faded",
+  "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown",
+  "black", "white", "gray", "grey", "beige", "tan", "cream", "ivory",
+  "teal", "cyan", "olive", "ochre", "clean", "dirty", "aged", "worn",
+  "weathered", "new", "old",
+]);
+
+function isVariationSuffixToken(tok: string): boolean {
+  if (VARIATION_SUFFIX_WORDS.has(tok)) return true;
+  if (/^[a-z]$/.test(tok)) return true;
+  if (/^\d{1,3}$/.test(tok)) return true;
+  if (/^(?:v|ver|var|variant|alt|lod|tint|copy|opt)\d+$/.test(tok)) return true;
+  if (/^\d+x$/.test(tok)) return true;
+  return false;
+}
+
+function canonicalVariationKey(name: string): string {
+  const cleaned = name
+    .trim()
+    .toLowerCase()
+    .replace(/\.(png|jpe?g|webp|tga|tiff?|exr|hdr|sbsar|fbx|obj|glb|gltf|uasset)$/i, "");
+  const tokens = cleaned.split(/[_\-\s.]+/).filter(Boolean);
+  while (tokens.length > 1 && isVariationSuffixToken(tokens[tokens.length - 1])) {
+    tokens.pop();
+  }
+  return tokens.join("_");
+}
+
+function canonicalVariationGroupKey(item: LibraryItem): string {
+  const relParts = item.relative_path.replace(/\\/g, "/").split("/");
+  const parentDir = relParts.length > 1 ? stripResTokens(relParts.slice(0, -1).join("/")) : "";
+  const varKey = canonicalVariationKey(item.name);
+  return `${item.source_id}::${item.kind}::${parentDir}::${varKey || item.name.toLowerCase()}`;
+}
+
 function resolutionRank(item: LibraryItem): number {
   const r = (item.resolution || "").toUpperCase();
   if (r === "4K") return 500;
@@ -242,6 +281,7 @@ export function LibraryPage() {
   const [bulkTag, setBulkTag] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [groupVariants, setGroupVariants] = useState(true);
+  const [groupVariations, setGroupVariations] = useState(false);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [tutorialDismissed, setTutorialDismissed] = useState<boolean>(() => {
@@ -369,7 +409,7 @@ export function LibraryPage() {
 
   useEffect(() => {
     setVisibleCount(60);
-  }, [search, selectedSource, favoritesOnly, needsReviewOnly, kindFilter, catFilter, tagFilter, sortBy, groupVariants]);
+  }, [search, selectedSource, favoritesOnly, needsReviewOnly, kindFilter, catFilter, tagFilter, sortBy, groupVariants, groupVariations]);
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -384,7 +424,7 @@ export function LibraryPage() {
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [store.items.length, selectedSource, groupVariants, loading, kindFilter, catFilter, tagFilter, search, favoritesOnly, needsReviewOnly]);
+  }, [store.items.length, selectedSource, groupVariants, groupVariations, loading, kindFilter, catFilter, tagFilter, search, favoritesOnly, needsReviewOnly]);
 
   useEffect(() => {
     setSeqFrame(0);
@@ -484,32 +524,61 @@ export function LibraryPage() {
     return list;
   }, [store.items, favoritesOnly, needsReviewOnly, selectedSource, kindFilter, catFilter, tagFilter, search, sortBy]);
 
-  const { displayedItems, variantGroupsMap } = useMemo(() => {
-    const map = new Map<string, LibraryItem[]>();
+  const { displayedItems, variantGroupsMap, variationGroupsMap } = useMemo(() => {
+    const resMap = new Map<string, LibraryItem[]>();
+    let resPrimaries: LibraryItem[];
+
     if (!groupVariants) {
-      return { displayedItems: filteredItems, variantGroupsMap: map };
-    }
-    const buckets = new Map<string, LibraryItem[]>();
-    for (const item of filteredItems) {
-      const k = canonicalGroupKey(item);
-      const arr = buckets.get(k);
-      if (arr) arr.push(item);
-      else buckets.set(k, [item]);
-    }
-    const primaries: LibraryItem[] = [];
-    for (const group of buckets.values()) {
-      if (group.length === 1) {
-        primaries.push(group[0]);
-      } else {
-        const sorted = [...group].sort((a, b) => resolutionRank(b) - resolutionRank(a) || a.name.localeCompare(b.name));
-        primaries.push(sorted[0]);
-        for (const member of sorted) {
-          map.set(member.id, sorted);
+      resPrimaries = filteredItems;
+    } else {
+      const buckets = new Map<string, LibraryItem[]>();
+      for (const item of filteredItems) {
+        const k = canonicalGroupKey(item);
+        const arr = buckets.get(k);
+        if (arr) arr.push(item);
+        else buckets.set(k, [item]);
+      }
+      resPrimaries = [];
+      for (const group of buckets.values()) {
+        if (group.length === 1) {
+          resPrimaries.push(group[0]);
+        } else {
+          const sorted = [...group].sort((a, b) => resolutionRank(b) - resolutionRank(a) || a.name.localeCompare(b.name));
+          resPrimaries.push(sorted[0]);
+          for (const member of sorted) {
+            resMap.set(member.id, sorted);
+          }
         }
       }
     }
-    return { displayedItems: primaries, variantGroupsMap: map };
-  }, [filteredItems, groupVariants]);
+
+    const varMap = new Map<string, LibraryItem[]>();
+    if (!groupVariations) {
+      return { displayedItems: resPrimaries, variantGroupsMap: resMap, variationGroupsMap: varMap };
+    }
+
+    const varBuckets = new Map<string, LibraryItem[]>();
+    for (const item of resPrimaries) {
+      const k = canonicalVariationGroupKey(item);
+      const arr = varBuckets.get(k);
+      if (arr) arr.push(item);
+      else varBuckets.set(k, [item]);
+    }
+    const finalPrimaries: LibraryItem[] = [];
+    for (const group of varBuckets.values()) {
+      if (group.length === 1) {
+        finalPrimaries.push(group[0]);
+      } else {
+        const sorted = [...group].sort((a, b) => resolutionRank(b) - resolutionRank(a) || a.name.localeCompare(b.name));
+        finalPrimaries.push(sorted[0]);
+        for (const member of sorted) {
+          varMap.set(member.id, sorted);
+        }
+      }
+    }
+
+    return { displayedItems: finalPrimaries, variantGroupsMap: resMap, variationGroupsMap: varMap };
+  }, [filteredItems, groupVariants, groupVariations]);
 
   const hasActiveFilters =
     favoritesOnly ||
@@ -1475,7 +1544,7 @@ export function LibraryPage() {
             )}
 
             <span className="text-[11px] text-zinc-500 tabular-nums mr-0.5 whitespace-nowrap">
-              {displayedItems.length.toLocaleString()} {groupVariants && displayedItems.length < filteredItems.length ? `(${filteredItems.length.toLocaleString()}) ` : ""}assets
+              {displayedItems.length.toLocaleString()} {(groupVariants || groupVariations) && displayedItems.length < filteredItems.length ? `(${filteredItems.length.toLocaleString()}) ` : ""}assets
             </span>
 
             <button
@@ -1490,6 +1559,20 @@ export function LibraryPage() {
               )}
             >
               Group 4K/8K
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setGroupVariations((v) => !v)}
+              title="Group duplicate and near-duplicate material variations (_v1/_v2, _tint, _alt, _lod, etc.)"
+              className={cn(
+                "px-2 py-1 rounded border text-[10px] transition-colors shrink-0",
+                groupVariations
+                  ? "bg-white/[0.08] border-white/[0.16] text-zinc-100"
+                  : "bg-[#121419] border-white/[0.06] text-zinc-500 hover:text-zinc-300"
+              )}
+            >
+              Group Variations
             </button>
 
             <select
@@ -1746,10 +1829,20 @@ export function LibraryPage() {
                           {item.favorite ? <IconStarFilled size={13} /> : <IconStar size={13} />}
                         </button>
 
-                        {variantGroupsMap.get(item.id) && variantGroupsMap.get(item.id)!.length > 1 && (
-                          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.12] text-[9px] text-zinc-200 font-mono">
-                            {variantGroupsMap.get(item.id)!.length}×
-                          </span>
+                        {((variantGroupsMap.get(item.id) && variantGroupsMap.get(item.id)!.length > 1) ||
+                          (variationGroupsMap.get(item.id) && variationGroupsMap.get(item.id)!.length > 1)) && (
+                          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1">
+                            {variationGroupsMap.get(item.id) && variationGroupsMap.get(item.id)!.length > 1 && (
+                              <span className="px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.12] text-[9px] text-zinc-200 font-mono">
+                                {variationGroupsMap.get(item.id)!.length} vars
+                              </span>
+                            )}
+                            {variantGroupsMap.get(item.id) && variantGroupsMap.get(item.id)!.length > 1 && (
+                              <span className="px-1.5 py-0.5 rounded bg-black/75 border border-white/[0.12] text-[9px] text-zinc-200 font-mono">
+                                {variantGroupsMap.get(item.id)!.length}×
+                              </span>
+                            )}
+                          </div>
                         )}
 
                         <input
@@ -2087,8 +2180,32 @@ export function LibraryPage() {
             activeItem.substance_metadata ||
             activeItem.resolution ||
             activeItem.classification_source ||
+            (variantGroupsMap.get(activeItem.id)?.length ?? 0) > 1 ||
+            (variationGroupsMap.get(activeItem.id)?.length ?? 0) > 1 ||
             (activeItem.lod_variants && activeItem.lod_variants.length > 1)) && (
             <div className="p-2.5 rounded-md bg-white/[0.02] border border-white/[0.06] space-y-1.5 text-[11px]">
+              {variationGroupsMap.get(activeItem.id) && variationGroupsMap.get(activeItem.id)!.length > 1 && (
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="inspector-variation-select" className="text-zinc-500 shrink-0">
+                    Variation
+                  </label>
+                  <select
+                    id="inspector-variation-select"
+                    value={activeItem.id}
+                    onChange={(e) => {
+                      const next = variationGroupsMap.get(activeItem.id)?.find((v) => v.id === e.target.value);
+                      if (next) setActiveItem(next);
+                    }}
+                    className="max-w-[155px] bg-[#14161b] border border-white/[0.1] rounded px-1.5 py-0.5 text-[10px] text-zinc-200 focus:outline-none focus:border-zinc-400"
+                  >
+                    {variationGroupsMap.get(activeItem.id)!.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}{v.resolution ? ` (${v.resolution})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {variantGroupsMap.get(activeItem.id) && variantGroupsMap.get(activeItem.id)!.length > 1 && (
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="inspector-res-variant-select" className="text-zinc-500 shrink-0">

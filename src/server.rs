@@ -1,11 +1,13 @@
 use crate::connectors::{
-    bridge_home_dir, clear_dcc_queue, connector_script_for_dcc, detect_dcc_paths, install_connector,
+    bridge_home_dir, clear_dcc_queue, clear_failed_connector_logs, connector_script_for_dcc,
+    detect_dcc_paths, install_connector, list_failed_connector_logs, test_connector,
     uninstall_connector,
 };
 use crate::library::{
     add_or_rescan_source_with_progress, analyze_item_uniform_maps,
     batch_render_sbs_with_progress, bulk_update_library_items, consolidate_collection_with_progress,
-    export_library_items, load_library, relink_library_source, remove_library_source,
+    export_library_items, group_library_resolutions, group_library_variations, load_library,
+    relink_library_source, remove_library_source,
     render_sbs_preview_item, send_to_active_dcc_with_variant, set_item_preview_image,
     smart_classify_library_with_progress, update_library_item, DEFAULT_LIBRARY_FILE,
 };
@@ -291,6 +293,19 @@ struct ClearQueueRequest {
 }
 
 #[derive(Deserialize)]
+struct TestConnectorRequest {
+    dcc: String,
+    #[serde(default)]
+    target_path: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct ClearFailedLogsRequest {
+    #[serde(default)]
+    dcc: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct SendToDccRequest {
     #[serde(rename = "itemIds")]
     item_ids: Vec<String>,
@@ -481,6 +496,10 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
         ("GET", "/api/health") => {
             send_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true }), &cors)
         }
+        ("GET", "/api/update-check") => {
+            let res = check_for_updates();
+            send_json(&mut stream, "200 OK", &res, &cors)
+        }
         ("POST", "/api/scan") => {
             let req: ScanRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
@@ -615,8 +634,16 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             let res = list_directories(&path_param);
             send_json(&mut stream, "200 OK", &res, &cors)
         }
-        ("GET", "/api/library") => match load_library(&config.library_path) {
-            Ok(store) => send_json(&mut stream, "200 OK", &store, &cors),
+        ("GET", "/api/library") | ("GET", "/api/assets") => match load_library(&config.library_path) {
+            Ok(mut store) => {
+                if query_param(query, "group_resolutions").as_deref() == Some("true") {
+                    store = group_library_resolutions(&store);
+                }
+                if query_param(query, "group_variations").as_deref() == Some("true") {
+                    store = group_library_variations(&store);
+                }
+                send_json(&mut stream, "200 OK", &store, &cors)
+            }
             Err(e) => send_error(&mut stream, &e.to_string(), &cors),
         },
         ("GET", "/api/library/job") => {
@@ -1045,6 +1072,51 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             };
             match clear_dcc_queue(&req.dcc) {
                 Ok(()) => send_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true }), &cors),
+                Err(e) => send_error(&mut stream, &e.to_string(), &cors),
+            }
+        }
+        ("POST", "/api/connectors/test") => {
+            let req: TestConnectorRequest = match serde_json::from_slice(&body) {
+                Ok(r) => r,
+                Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
+            };
+            let target = req
+                .target_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(Path::new);
+            match test_connector(&req.dcc, target) {
+                Ok(res) => send_json(&mut stream, "200 OK", &res, &cors),
+                Err(e) => send_error(&mut stream, &e.to_string(), &cors),
+            }
+        }
+        ("GET", "/api/connectors/failed") => {
+            let dcc = query_param(query, "dcc");
+            let limit = query_param(query, "limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(50);
+            match list_failed_connector_logs(dcc.as_deref(), limit) {
+                Ok(entries) => send_json(&mut stream, "200 OK", &entries, &cors),
+                Err(e) => send_error(&mut stream, &e.to_string(), &cors),
+            }
+        }
+        ("POST", "/api/connectors/failed/clear") => {
+            let req: ClearFailedLogsRequest = if body.is_empty() {
+                ClearFailedLogsRequest::default()
+            } else {
+                match serde_json::from_slice(&body) {
+                    Ok(r) => r,
+                    Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
+                }
+            };
+            match clear_failed_connector_logs(req.dcc.as_deref()) {
+                Ok(cleared) => send_json(
+                    &mut stream,
+                    "200 OK",
+                    &serde_json::json!({ "ok": true, "cleared": cleared }),
+                    &cors,
+                ),
                 Err(e) => send_error(&mut stream, &e.to_string(), &cors),
             }
         }
@@ -2075,4 +2147,302 @@ fn send_response(
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+const GITHUB_RELEASES_URL: &str =
+    "https://api.github.com/repos/Medtahersebri/asset-bridge/releases?per_page=5";
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+struct UpdateCheckResponse {
+    current_version: String,
+    latest_version: Option<String>,
+    update_available: bool,
+    release_url: Option<String>,
+    release_name: Option<String>,
+    published_at: Option<String>,
+    notes: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+struct GithubRelease {
+    tag_name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SemVer {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    pre: Option<String>,
+}
+
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)) {
+            Ordering::Equal => {}
+            ord => return ord,
+        }
+        match (&self.pre, &other.pre) {
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (Some(a), Some(b)) => compare_prerelease(a, b),
+        }
+    }
+}
+
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn compare_prerelease(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut a_parts = a.split('.');
+    let mut b_parts = b.split('.');
+    loop {
+        match (a_parts.next(), b_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(ap), Some(bp)) => {
+                let ord = match (ap.parse::<u64>(), bp.parse::<u64>()) {
+                    (Ok(an), Ok(bn)) => an.cmp(&bn),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => ap.cmp(bp),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+        }
+    }
+}
+
+fn parse_semver_tag(tag: &str) -> Option<SemVer> {
+    let trimmed = tag.trim().trim_start_matches(['v', 'V']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) if !p.is_empty() => (c, Some(p.to_string())),
+        Some((c, _)) => (c, None),
+        None => (without_build, None),
+    };
+    let mut nums = core.split('.');
+    let major = nums.next()?.parse::<u64>().ok()?;
+    let minor = nums.next()?.parse::<u64>().ok()?;
+    let patch = match nums.next() {
+        Some(p) => p.parse::<u64>().ok()?,
+        None => 0,
+    };
+    if nums.next().is_some() {
+        return None;
+    }
+    Some(SemVer {
+        major,
+        minor,
+        patch,
+        pre,
+    })
+}
+
+fn is_newer_version(current: &str, candidate: &str) -> bool {
+    match (parse_semver_tag(current), parse_semver_tag(candidate)) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+fn fetch_github_releases_json() -> Result<String, String> {
+    let curl_bins: &[&str] = if cfg!(target_os = "windows") {
+        &["curl.exe", "curl"]
+    } else {
+        &["curl"]
+    };
+
+    let mut last_err = String::from("curl not available");
+    for bin in curl_bins {
+        match Command::new(bin)
+            .args([
+                "-fsSL",
+                "--max-time",
+                "5",
+                "-H",
+                "User-Agent: AssetBridge",
+                "-H",
+                "Accept: application/vnd.github+json",
+                GITHUB_RELEASES_URL,
+            ])
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                return String::from_utf8(out.stdout)
+                    .map_err(|e| format!("Invalid UTF-8 in GitHub response: {e}"));
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                last_err = if stderr.is_empty() {
+                    format!("GitHub request failed with status {}", out.status)
+                } else {
+                    stderr
+                };
+            }
+            Err(e) => {
+                last_err = format!("Failed to run {bin}: {e}");
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn parse_github_releases_json(raw: &str, current_version: &str) -> UpdateCheckResponse {
+    let releases: Vec<GithubRelease> = match serde_json::from_str(raw) {
+        Ok(r) => r,
+        Err(e) => {
+            return UpdateCheckResponse {
+                current_version: current_version.to_string(),
+                latest_version: None,
+                update_available: false,
+                release_url: None,
+                release_name: None,
+                published_at: None,
+                notes: None,
+                error: Some(format!("Failed to parse GitHub releases JSON: {e}")),
+            };
+        }
+    };
+
+    let Some(newest) = releases.into_iter().find(|r| !r.draft) else {
+        return UpdateCheckResponse {
+            current_version: current_version.to_string(),
+            latest_version: None,
+            update_available: false,
+            release_url: None,
+            release_name: None,
+            published_at: None,
+            notes: None,
+            error: None,
+        };
+    };
+
+    let update_available = is_newer_version(current_version, &newest.tag_name);
+    let release_name = newest
+        .name
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| Some(newest.tag_name.clone()));
+
+    UpdateCheckResponse {
+        current_version: current_version.to_string(),
+        latest_version: Some(newest.tag_name),
+        update_available,
+        release_url: newest.html_url,
+        release_name,
+        published_at: newest.published_at,
+        notes: newest.body,
+        error: None,
+    }
+}
+
+fn check_for_updates() -> UpdateCheckResponse {
+    let current_version = env!("CARGO_PKG_VERSION");
+    match fetch_github_releases_json() {
+        Ok(raw) => parse_github_releases_json(&raw, current_version),
+        Err(err) => UpdateCheckResponse {
+            current_version: current_version.to_string(),
+            latest_version: None,
+            update_available: false,
+            release_url: None,
+            release_name: None,
+            published_at: None,
+            notes: None,
+            error: Some(err),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_tag_parsing_and_comparison() {
+        assert!(is_newer_version("0.1.1", "0.1.2"));
+        assert!(is_newer_version("0.1.1", "v0.1.2"));
+        assert!(is_newer_version("0.1.1", "1.0.0"));
+        assert!(!is_newer_version("1.0.0", "v0.1.1"));
+        assert!(!is_newer_version("1.0.0", "v1.0.0"));
+        assert!(is_newer_version("1.0.0", "v1.0.1"));
+        assert!(is_newer_version("1.0.0", "v1.1.0"));
+        assert!(is_newer_version("1.0.0", "v2.0.0"));
+
+        // Pre-release handling
+        assert!(is_newer_version("1.0.0", "v1.0.1-beta.1"));
+        assert!(!is_newer_version("1.0.0", "v1.0.0-rc.1"));
+        assert!(is_newer_version("1.0.0-rc.1", "v1.0.0"));
+        assert!(is_newer_version("1.0.0-alpha.1", "v1.0.0-alpha.2"));
+        assert!(is_newer_version("1.0.0-alpha.1", "v1.0.0-beta.1"));
+
+        // Invalid tags never report an update
+        assert!(!is_newer_version("1.0.0", "not-a-version"));
+        assert!(!is_newer_version("invalid", "1.0.0"));
+    }
+
+    #[test]
+    fn github_releases_parsing_handles_prerelease_and_drafts() {
+        let json = r#"[
+            {
+                "tag_name": "v1.2.0-draft",
+                "name": "Draft",
+                "html_url": "https://example.com/draft",
+                "draft": true
+            },
+            {
+                "tag_name": "v1.1.0-rc.1",
+                "name": "Asset Bridge 1.1.0 RC1",
+                "html_url": "https://github.com/Medtahersebri/asset-bridge/releases/tag/v1.1.0-rc.1",
+                "published_at": "2026-01-02T00:00:00Z",
+                "body": "Release notes here",
+                "draft": false
+            }
+        ]"#;
+
+        let res = parse_github_releases_json(json, "1.0.0");
+        assert!(res.error.is_none());
+        assert_eq!(res.current_version, "1.0.0");
+        assert_eq!(res.latest_version.as_deref(), Some("v1.1.0-rc.1"));
+        assert!(res.update_available);
+        assert_eq!(
+            res.release_url.as_deref(),
+            Some("https://github.com/Medtahersebri/asset-bridge/releases/tag/v1.1.0-rc.1")
+        );
+        assert_eq!(res.release_name.as_deref(), Some("Asset Bridge 1.1.0 RC1"));
+        assert_eq!(res.published_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+        assert_eq!(res.notes.as_deref(), Some("Release notes here"));
+
+        let older = parse_github_releases_json(json, "1.1.0");
+        assert!(!older.update_available);
+    }
+
+    #[test]
+    fn github_releases_parsing_handles_invalid_json_gracefully() {
+        let res = parse_github_releases_json("not json", "1.0.0");
+        assert!(!res.update_available);
+        assert!(res.error.is_some());
+    }
 }

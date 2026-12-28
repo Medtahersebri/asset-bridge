@@ -596,6 +596,9 @@ fn test_concurrent_save_library_atomic_and_clean() {
                         uniform_maps: HashMap::new(),
                         substance_metadata: None,
                         engine_version: None,
+                        variation_group: None,
+                        variation_count: None,
+                        variations: vec![],
                     }],
                 };
                 save_library(&p, &store).unwrap();
