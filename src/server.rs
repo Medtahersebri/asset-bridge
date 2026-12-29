@@ -7,10 +7,11 @@ use crate::library::{
     add_or_rescan_source_with_progress, analyze_item_uniform_maps,
     batch_render_sbs_with_progress, bulk_update_library_items, consolidate_collection_with_progress,
     export_library_items, get_watcher_status, group_library_resolutions, group_library_variations,
-    load_library, relink_library_source, remove_library_source, render_sbs_preview_item,
-    send_to_active_dcc_with_variant, set_item_preview_image, set_watcher_enabled,
-    smart_classify_library_with_progress, spawn_library_watcher, toggle_watcher,
-    update_library_item, DEFAULT_LIBRARY_FILE,
+    is_studio_read_only, is_studio_read_only_override, load_library, load_library_mapped,
+    load_studio_config, relink_library_source, remap_studio_path, remove_library_source,
+    render_sbs_preview_item, save_studio_config, send_to_active_dcc_with_variant,
+    set_item_preview_image, set_watcher_enabled, smart_classify_library_with_progress,
+    spawn_library_watcher, toggle_watcher, update_library_item, StudioConfig, DEFAULT_LIBRARY_FILE,
 };
 use crate::plugins::{
     fetch_plugin_registry, install_plugin_from_url, load_all_plugins, resolve_plugin_file,
@@ -106,7 +107,7 @@ fn get_cached_source_roots(library_path: &Path) -> Vec<PathBuf> {
         return entry.roots.clone();
     }
 
-    let roots = load_library(library_path)
+    let roots = load_library_mapped(library_path)
         .map(|store| {
             store
                 .sources
@@ -275,6 +276,12 @@ struct InstallPluginRequest {
     url: String,
     id: Option<String>,
     sha256: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InstallPluginResponse {
+    plugins: Vec<crate::plugins::PluginInfo>,
+    verified_sha256: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -662,7 +669,24 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             let res = list_directories(&path_param);
             send_json(&mut stream, "200 OK", &res, &cors)
         }
-        ("GET", "/api/library") | ("GET", "/api/assets") => match load_library(&config.library_path) {
+        ("GET", "/api/studio/config") => {
+            let mut cfg = load_studio_config();
+            cfg.read_only = cfg.read_only || is_studio_read_only_override();
+            send_json(&mut stream, "200 OK", &cfg, &cors)
+        }
+        ("POST", "/api/studio/config") => {
+            let mut cfg: StudioConfig = match serde_json::from_slice(&body) {
+                Ok(c) => c,
+                Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
+            };
+            if let Err(e) = save_studio_config(&cfg) {
+                return send_error(&mut stream, &e.to_string(), &cors);
+            }
+            invalidate_source_roots_cache(&config.library_path);
+            cfg.read_only = cfg.read_only || is_studio_read_only_override();
+            send_json(&mut stream, "200 OK", &cfg, &cors)
+        }
+        ("GET", "/api/library") | ("GET", "/api/assets") => match load_library_mapped(&config.library_path) {
             Ok(mut store) => {
                 if query_param(query, "group_resolutions").as_deref() == Some("true") {
                     store = group_library_resolutions(&store);
@@ -679,6 +703,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             send_json(&mut stream, "200 OK", &snapshot, &cors)
         }
         ("POST", "/api/library/add") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: AddLibraryRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -710,6 +737,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             send_json(&mut stream, "200 OK", &snapshot, &cors)
         }
         ("POST", "/api/library/rescan") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: RescanLibraryRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -744,6 +774,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             send_json(&mut stream, "200 OK", &snapshot, &cors)
         }
         ("POST", "/api/library/remove-source") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: RemoveSourceRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -788,6 +821,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/update-item") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: UpdateItemRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -809,6 +845,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/relink-source") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: RelinkSourceRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -827,6 +866,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/bulk-update") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: BulkUpdateItemsRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -848,6 +890,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/save-preview") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: SavePreviewRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -889,22 +934,26 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
             };
+            let mapped_path = remap_studio_path(&req.path, &load_studio_config().path_mappings);
             #[cfg(target_os = "windows")]
             {
-                let p = req.path.replace('/', "\\");
+                let p = mapped_path.replace('/', "\\");
                 let _ = Command::new("explorer").arg(p).spawn();
             }
             #[cfg(target_os = "macos")]
             {
-                let _ = Command::new("open").arg(&req.path).spawn();
+                let _ = Command::new("open").arg(&mapped_path).spawn();
             }
             #[cfg(target_os = "linux")]
             {
-                let _ = Command::new("xdg-open").arg(&req.path).spawn();
+                let _ = Command::new("xdg-open").arg(&mapped_path).spawn();
             }
             send_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true }), &cors)
         }
         ("POST", "/api/library/smart-classify") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             if job_state().lock().map(|j| j.active).unwrap_or(false) {
                 return send_error(&mut stream, "A background task is already running.", &cors);
             }
@@ -935,6 +984,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/analyze-uniform") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: AnalyzeUniformRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -949,6 +1001,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/consolidate") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: ConsolidateRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -966,6 +1021,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             send_json(&mut stream, "200 OK", &st, &cors)
         }
         ("POST", "/api/library/render-sbs") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             let req: AnalyzeUniformRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -980,6 +1038,9 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             }
         }
         ("POST", "/api/library/render-sbs-batch") => {
+            if is_studio_read_only() {
+                return send_read_only_forbidden(&mut stream, &cors);
+            }
             if job_state().lock().map(|j| j.active).unwrap_or(false) {
                 return send_error(&mut stream, "A background task is already running.", &cors);
             }
@@ -1009,7 +1070,7 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             let list = fetch_plugin_registry();
             send_json(&mut stream, "200 OK", &list, &cors)
         }
-        ("POST", "/api/plugins/install") => {
+        ("POST", "/api/plugins/install") | ("POST", "/api/plugins/install-url") => {
             let req: InstallPluginRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(e) => return send_error(&mut stream, &e.to_string(), &cors),
@@ -1019,7 +1080,15 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
                 req.id.as_deref(),
                 req.sha256.as_deref(),
             ) {
-                Ok(list) => send_json(&mut stream, "200 OK", &list, &cors),
+                Ok((plugins, verified_sha256)) => send_json(
+                    &mut stream,
+                    "200 OK",
+                    &InstallPluginResponse {
+                        plugins,
+                        verified_sha256,
+                    },
+                    &cors,
+                ),
                 Err(e) => send_error(&mut stream, &e.to_string(), &cors),
             }
         }
@@ -1191,7 +1260,8 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
             let is_thumb = query_param(query, "thumb")
                 .map(|v| v == "1" || v == "true")
                 .unwrap_or(false);
-            let target = Path::new(&file_param);
+            let mapped = remap_studio_path(&file_param, &load_studio_config().path_mappings);
+            let target = Path::new(&mapped);
             if !is_allowed_asset_path_for(target, &config.library_path) {
                 return send_response(
                     &mut stream,
@@ -1205,7 +1275,8 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
         }
         ("GET", "/api/asset-mesh") => {
             let file_param = query_param(query, "path").unwrap_or_default();
-            let target = Path::new(&file_param);
+            let mapped = remap_studio_path(&file_param, &load_studio_config().path_mappings);
+            let target = Path::new(&mapped);
             if !is_allowed_asset_path_for(target, &config.library_path) {
                 return send_response(
                     &mut stream,
@@ -2157,6 +2228,15 @@ fn send_error(stream: &mut TcpStream, msg: &str, cors_origin: &str) -> std::io::
         stream,
         "400 Bad Request",
         &serde_json::json!({ "error": msg }),
+        cors_origin,
+    )
+}
+
+fn send_read_only_forbidden(stream: &mut TcpStream, cors_origin: &str) -> std::io::Result<()> {
+    send_json(
+        stream,
+        "403 Forbidden",
+        &serde_json::json!({ "error": "Library is in read-only studio mode" }),
         cors_origin,
     )
 }

@@ -588,11 +588,17 @@ export interface RegistryPluginEntry {
   description: string;
   download_url: string;
   sha256?: string | null;
+  verified_sha256?: string | null;
   min_app_version?: string | null;
   tags?: string[];
   installed?: boolean;
   installed_version?: string | null;
   update_available?: boolean;
+}
+
+export interface InstallPluginResponse {
+  plugins: PluginInfo[];
+  verified_sha256?: string | null;
 }
 
 export async function fetchPluginRegistry(): Promise<RegistryPluginEntry[]> {
@@ -605,8 +611,8 @@ export async function installPlugin(params: {
   url: string;
   id?: string;
   sha256?: string;
-}): Promise<PluginInfo[]> {
-  return postJson<PluginInfo[]>("/api/plugins/install", params);
+}): Promise<InstallPluginResponse> {
+  return postJson<InstallPluginResponse>("/api/plugins/install-url", params);
 }
 
 export async function uninstallPlugin(id: string): Promise<PluginInfo[]> {
@@ -658,4 +664,24 @@ export async function fetchWatcherStatus(): Promise<WatcherStatus> {
 
 export async function toggleWatcher(enabled?: boolean): Promise<WatcherStatus> {
   return postJson<WatcherStatus>("/api/watcher/toggle", enabled === undefined ? {} : { enabled });
+}
+
+export interface PathMapping {
+  from: string;
+  to: string;
+}
+
+export interface StudioConfig {
+  read_only: boolean;
+  path_mappings: PathMapping[];
+}
+
+export async function fetchStudioConfig(): Promise<StudioConfig> {
+  const resp = await fetch("/api/studio/config");
+  if (!resp.ok) throw new Error("Failed to fetch studio config");
+  return resp.json();
+}
+
+export async function saveStudioConfig(config: StudioConfig): Promise<StudioConfig> {
+  return postJson<StudioConfig>("/api/studio/config", config);
 }

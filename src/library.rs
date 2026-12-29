@@ -24,8 +24,190 @@ use walkdir::WalkDir;
 static LIBRARY_SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static LIBRARY_TX_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static LIBRARY_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static STUDIO_READ_ONLY_CLI: AtomicBool = AtomicBool::new(false);
 
 pub const DEFAULT_LIBRARY_FILE: &str = "asset_bridge_library.json";
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathMapping {
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct StudioConfig {
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub path_mappings: Vec<PathMapping>,
+}
+
+pub fn set_studio_read_only_override(enabled: bool) {
+    STUDIO_READ_ONLY_CLI.store(enabled, Ordering::Relaxed);
+}
+
+pub fn is_studio_read_only_override() -> bool {
+    if STUDIO_READ_ONLY_CLI.load(Ordering::Relaxed) {
+        return true;
+    }
+    std::env::var("ASSET_BRIDGE_READ_ONLY")
+        .map(|v| {
+            let t = v.trim();
+            t == "1" || t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("yes")
+        })
+        .unwrap_or(false)
+}
+
+pub fn studio_config_path() -> PathBuf {
+    crate::connectors::bridge_home_dir().join("studio_config.json")
+}
+
+pub fn load_studio_config_from(path: &Path) -> io::Result<StudioConfig> {
+    if !path.exists() {
+        return Ok(StudioConfig::default());
+    }
+    let text = fs::read_to_string(path)?;
+    serde_json::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+pub fn save_studio_config_to(path: &Path, config: &StudioConfig) -> io::Result<()> {
+    let json = serde_json::to_string_pretty(config)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, json.as_bytes())
+}
+
+pub fn load_studio_config() -> StudioConfig {
+    load_studio_config_from(&studio_config_path()).unwrap_or_default()
+}
+
+pub fn save_studio_config(config: &StudioConfig) -> io::Result<()> {
+    save_studio_config_to(&studio_config_path(), config)
+}
+
+pub fn is_studio_read_only() -> bool {
+    is_studio_read_only_override() || load_studio_config().read_only
+}
+
+fn normalize_mapping_prefix(s: &str) -> String {
+    let replaced = s.trim().replace('\\', "/");
+    if replaced == "/" {
+        replaced
+    } else {
+        replaced.trim_end_matches('/').to_string()
+    }
+}
+
+fn is_windows_prefix(p: &str) -> bool {
+    let b = p.as_bytes();
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || p.starts_with("//")
+}
+
+/// Remap a stored studio/NAS path to a local workstation path using per-user `PathMapping` rules.
+/// Normalizes `\` vs `/` separators and matches Windows drive/UNC prefixes case-insensitively.
+pub fn remap_studio_path(path: &str, mappings: &[PathMapping]) -> String {
+    if path.is_empty() || mappings.is_empty() {
+        return path.to_string();
+    }
+    let norm_path = path.replace('\\', "/");
+    let mut best_match: Option<(usize, String, &str)> = None;
+
+    for m in mappings {
+        let norm_from = normalize_mapping_prefix(&m.from);
+        let norm_to = normalize_mapping_prefix(&m.to);
+        if norm_from.is_empty() || norm_to.is_empty() {
+            continue;
+        }
+        let matched_rest = if norm_from == "/" {
+            norm_path.starts_with('/').then_some(norm_path.as_str())
+        } else if norm_path.len() >= norm_from.len() {
+            let prefix = &norm_path[..norm_from.len()];
+            let prefix_eq = if is_windows_prefix(&norm_from) {
+                prefix.eq_ignore_ascii_case(&norm_from)
+            } else {
+                prefix == norm_from
+            };
+            let boundary_ok = norm_path.len() == norm_from.len()
+                || norm_path.as_bytes()[norm_from.len()] == b'/';
+            if prefix_eq && boundary_ok {
+                Some(&norm_path[norm_from.len()..])
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(rest) = matched_rest {
+            let take = match &best_match {
+                Some((best_len, _, _)) => norm_from.len() > *best_len,
+                None => true,
+            };
+            if take {
+                best_match = Some((norm_from.len(), norm_to, rest));
+            }
+        }
+    }
+
+    match best_match {
+        Some((_, norm_to, rest)) => {
+            if norm_to == "/" {
+                if rest.is_empty() {
+                    "/".to_string()
+                } else {
+                    rest.to_string()
+                }
+            } else if rest.is_empty() {
+                norm_to
+            } else if rest.starts_with('/') {
+                format!("{norm_to}{rest}")
+            } else {
+                format!("{norm_to}/{rest}")
+            }
+        }
+        None => path.to_string(),
+    }
+}
+
+fn remap_item_paths(item: &mut LibraryItem, mappings: &[PathMapping]) {
+    item.root_path = remap_studio_path(&item.root_path, mappings);
+    if let Some(ref mut preview) = item.preview_image {
+        *preview = remap_studio_path(preview, mappings);
+    }
+    if let Some(ref mut uproject) = item.uproject_path {
+        *uproject = remap_studio_path(uproject, mappings);
+    }
+    for v in &mut item.variations {
+        remap_item_paths(v, mappings);
+    }
+}
+
+/// Apply per-user studio path mappings in memory without mutating the library file on disk.
+pub fn apply_studio_mappings(store: &mut LibraryStore, mappings: &[PathMapping]) {
+    if mappings.is_empty() {
+        return;
+    }
+    for src in &mut store.sources {
+        src.path = remap_studio_path(&src.path, mappings);
+        src.online = Path::new(&src.path).exists();
+    }
+    for item in &mut store.items {
+        remap_item_paths(item, mappings);
+    }
+}
+
+pub fn load_library_mapped(path: &Path) -> io::Result<LibraryStore> {
+    let mut store = load_library(path)?;
+    let cfg = load_studio_config();
+    apply_studio_mappings(&mut store, &cfg.path_mappings);
+    Ok(store)
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -2479,7 +2661,7 @@ pub fn export_library_items(
     render_engine: &str,
 ) -> io::Result<GenerateResult> {
     fs::create_dir_all(output_dir)?;
-    let store = load_library(library_path)?;
+    let store = load_library_mapped(library_path)?;
     let type_map_config = if type_map_path.exists() {
         load_type_map(type_map_path)?
     } else {
@@ -2602,7 +2784,7 @@ pub fn send_to_active_dcc_with_variant(
     render_engine: &str,
     variant_path: Option<&str>,
 ) -> io::Result<GenerateResult> {
-    let mut store = load_library(library_path)?;
+    let mut store = load_library_mapped(library_path)?;
     for item in store.items.iter_mut().filter(|i| item_ids.contains(&i.id)) {
         if !Path::new(&item.root_path).exists() {
             return Err(io::Error::new(
@@ -3039,7 +3221,7 @@ pub fn spawn_library_watcher<S, F>(
             for _ in 0..WATCHER_INTERVAL_SECS {
                 std::thread::sleep(Duration::from_secs(1));
             }
-            if !WATCHER_ENABLED.load(Ordering::Relaxed) || should_skip() {
+            if !WATCHER_ENABLED.load(Ordering::Relaxed) || is_studio_read_only() || should_skip() {
                 continue;
             }
             if let Ok(changed) =
@@ -3050,6 +3232,170 @@ pub fn spawn_library_watcher<S, F>(
             }
         }
     });
+}
+
+/// Options for headless CLI batch processing.
+#[derive(Debug, Clone)]
+pub struct BatchOptions {
+    pub library_path: PathBuf,
+    pub type_map: PathBuf,
+    pub thumbnails: bool,
+    pub export_stubs_dir: Option<PathBuf>,
+    pub dcc: String,
+    pub engine: String,
+    pub filter: Option<String>,
+}
+
+impl Default for BatchOptions {
+    fn default() -> Self {
+        Self {
+            library_path: PathBuf::from(DEFAULT_LIBRARY_FILE),
+            type_map: PathBuf::from("material-types.yaml"),
+            thumbnails: false,
+            export_stubs_dir: None,
+            dcc: "unreal".to_string(),
+            engine: "redshift".to_string(),
+            filter: None,
+        }
+    }
+}
+
+/// Structured summary returned by [`run_batch_pipeline`].
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatchSummary {
+    pub total_matched: usize,
+    pub thumbnails_generated: usize,
+    pub stubs_exported: usize,
+    pub errors: Vec<String>,
+}
+
+fn item_matches_filter(item: &LibraryItem, filter: Option<&str>) -> bool {
+    let Some(raw) = filter else {
+        return true;
+    };
+    let needle = raw.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    item.name.to_lowercase().contains(&needle)
+        || item.material_type.to_lowercase().contains(&needle)
+        || item.tags.iter().any(|t| t.to_lowercase().contains(&needle))
+}
+
+fn is_item_online(store: &LibraryStore, item: &LibraryItem) -> bool {
+    store
+        .sources
+        .iter()
+        .find(|s| s.id == item.source_id)
+        .map(|s| s.online)
+        .unwrap_or_else(|| Path::new(&item.root_path).exists())
+}
+
+/// Run headless batch operations: pre-render missing 3D/.orbx previews and/or export DCC stubs.
+pub fn run_batch_pipeline(opts: &BatchOptions) -> io::Result<BatchSummary> {
+    let mut store = load_library(&opts.library_path)?;
+    let mut summary = BatchSummary::default();
+
+    let matched_indices: Vec<usize> = store
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item_matches_filter(item, opts.filter.as_deref()))
+        .map(|(idx, _)| idx)
+        .collect();
+
+    summary.total_matched = matched_indices.len();
+
+    if opts.thumbnails {
+        let mut library_modified = false;
+        for &idx in &matched_indices {
+            let online = is_item_online(&store, &store.items[idx]);
+            if !online {
+                continue;
+            }
+            let item = &mut store.items[idx];
+            let has_preview = item
+                .preview_image
+                .as_deref()
+                .map(|p| Path::new(p).is_file())
+                .unwrap_or(false);
+            if has_preview {
+                continue;
+            }
+
+            let asset_rel = if !item.mesh.is_empty() {
+                item.mesh.as_str()
+            } else {
+                item.relative_path.as_str()
+            };
+            let asset_path = Path::new(&item.root_path).join(asset_rel);
+            let ext = asset_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+
+            if ext == "orbx" || item.format_ext.as_deref() == Some("orbx") {
+                if !asset_path.is_file() {
+                    summary.errors.push(format!(
+                        "Missing .orbx file for {}: {}",
+                        item.name,
+                        asset_path.display()
+                    ));
+                } else if let Some(preview) = extract_orbx_preview(&asset_path, &item.id) {
+                    item.preview_image = Some(preview);
+                    summary.thumbnails_generated += 1;
+                    library_modified = true;
+                } else {
+                    summary
+                        .errors
+                        .push(format!("Failed to extract .orbx preview for {}", item.name));
+                }
+            } else if matches!(ext.as_str(), "obj" | "stl" | "glb") {
+                if !asset_path.is_file() {
+                    summary.errors.push(format!(
+                        "Missing 3D mesh file for {}: {}",
+                        item.name,
+                        asset_path.display()
+                    ));
+                } else if let Some(preview) =
+                    crate::model_thumb::ensure_model_preview(&asset_path, &item.id)
+                {
+                    item.preview_image = Some(preview);
+                    summary.thumbnails_generated += 1;
+                    library_modified = true;
+                } else {
+                    summary
+                        .errors
+                        .push(format!("Failed to render 3D thumbnail for {}", item.name));
+                }
+            }
+        }
+
+        if library_modified {
+            save_library(&opts.library_path, &store)?;
+        }
+    }
+
+    if let Some(ref export_dir) = opts.export_stubs_dir {
+        let matched_ids: Vec<String> = matched_indices
+            .iter()
+            .map(|&idx| store.items[idx].id.clone())
+            .collect();
+        match export_library_items(
+            &opts.library_path,
+            &matched_ids,
+            &opts.dcc,
+            export_dir,
+            &opts.type_map,
+            &opts.engine,
+        ) {
+            Ok(res) => summary.stubs_exported = res.count,
+            Err(e) => summary.errors.push(format!("Stub export failed: {e}")),
+        }
+    }
+
+    Ok(summary)
 }
 
 #[cfg(test)]
@@ -3733,6 +4079,209 @@ mod tests {
         let updated_store = load_library(&lib_path).unwrap();
         assert_eq!(updated_store.items.len(), 2);
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_remap_studio_path_cross_platform_and_case_insensitive() {
+        let mappings = vec![
+            PathMapping {
+                from: r"Z:\Assets\".to_string(),
+                to: "/Volumes/Assets/".to_string(),
+            },
+            PathMapping {
+                from: r"Z:\Assets\HDRIs".to_string(),
+                to: "/Volumes/StudioHDRIs".to_string(),
+            },
+            PathMapping {
+                from: "/mnt/studio/lib".to_string(),
+                to: r"Y:\StudioLib".to_string(),
+            },
+        ];
+
+        assert_eq!(
+            remap_studio_path(r"z:\assets\Models\chair.fbx", &mappings),
+            "/Volumes/Assets/Models/chair.fbx"
+        );
+        assert_eq!(
+            remap_studio_path("Z:/Assets/Models/chair.fbx", &mappings),
+            "/Volumes/Assets/Models/chair.fbx"
+        );
+        // Longest prefix wins
+        assert_eq!(
+            remap_studio_path(r"Z:\Assets\HDRIs\sky.exr", &mappings),
+            "/Volumes/StudioHDRIs/sky.exr"
+        );
+        // Boundary check: Z:\Assets_Backup must not match Z:\Assets
+        assert_eq!(
+            remap_studio_path(r"Z:\Assets_Backup\chair.fbx", &mappings),
+            r"Z:\Assets_Backup\chair.fbx"
+        );
+        // Vice versa (POSIX -> Windows)
+        assert_eq!(
+            remap_studio_path("/mnt/studio/lib/Wood/oak.png", &mappings),
+            "Y:/StudioLib/Wood/oak.png"
+        );
+    }
+
+    #[test]
+    fn test_studio_config_persistence_and_read_only_override() {
+        let tmp = std::env::temp_dir().join(format!("ab_studio_cfg_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let cfg_path = tmp.join("studio_config.json");
+
+        let default_cfg = load_studio_config_from(&cfg_path).unwrap();
+        assert!(!default_cfg.read_only);
+        assert!(default_cfg.path_mappings.is_empty());
+
+        let cfg = StudioConfig {
+            read_only: true,
+            path_mappings: vec![PathMapping {
+                from: r"Z:\Assets".to_string(),
+                to: "/Volumes/Assets".to_string(),
+            }],
+        };
+        save_studio_config_to(&cfg_path, &cfg).unwrap();
+        let loaded = load_studio_config_from(&cfg_path).unwrap();
+        assert_eq!(loaded, cfg);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_run_batch_pipeline_generates_obj_thumbnails_and_exports_stubs() {
+        let tmp = std::env::temp_dir().join(format!(
+            "asset_bridge_batch_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let src_dir = tmp.join("assets");
+        let export_dir = tmp.join("exported_stubs");
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let obj_path = src_dir.join("crate_mesh.obj");
+        fs::write(
+            &obj_path,
+            "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nf 1 2 3 4\n",
+        )
+        .unwrap();
+
+        let item_id = format!("batch_test_obj_{}", std::process::id());
+        let expected_preview = crate::connectors::bridge_home_dir()
+            .join("previews")
+            .join(format!("{item_id}.png"));
+        let _ = fs::remove_file(&expected_preview);
+
+        let lib_path = tmp.join("library.json");
+        let store = LibraryStore {
+            sources: vec![LibrarySource {
+                id: "src_batch".to_string(),
+                name: "BatchSrc".to_string(),
+                path: normalize_path(&src_dir),
+                tags: vec![],
+                item_count: 2,
+                last_scanned: "0".to_string(),
+                online: true,
+            }],
+            items: vec![
+                LibraryItem {
+                    id: item_id.clone(),
+                    source_id: "src_batch".to_string(),
+                    name: "CrateMesh".to_string(),
+                    kind: AssetKind::Model,
+                    root_path: normalize_path(&src_dir),
+                    mesh: "crate_mesh.obj".to_string(),
+                    relative_path: "crate_mesh.obj".to_string(),
+                    material_type: "wood".to_string(),
+                    tags: vec!["prop".to_string()],
+                    preview_image: None,
+                    texture_overrides: HashMap::new(),
+                    pass_config: PassConfig::default(),
+                    favorite: false,
+                    frame_count: None,
+                    sequence_frames: vec![],
+                    pack_name: None,
+                    lod_variants: vec![],
+                    uproject_path: None,
+                    uasset_package: None,
+                    format_ext: Some("obj".to_string()),
+                    resolution: None,
+                    width: None,
+                    height: None,
+                    classification_confidence: None,
+                    classification_source: None,
+                    user_locked: false,
+                    uniform_maps: HashMap::new(),
+                    substance_metadata: None,
+                    engine_version: None,
+                    variation_group: None,
+                    variation_count: None,
+                    variations: vec![],
+                },
+                LibraryItem {
+                    id: format!("batch_test_other_{}", std::process::id()),
+                    source_id: "src_batch".to_string(),
+                    name: "StoneWall".to_string(),
+                    kind: AssetKind::Material,
+                    root_path: normalize_path(&src_dir),
+                    mesh: "stone.mat".to_string(),
+                    relative_path: "stone.mat".to_string(),
+                    material_type: "stone".to_string(),
+                    tags: vec!["surface".to_string()],
+                    preview_image: None,
+                    texture_overrides: HashMap::new(),
+                    pass_config: PassConfig::default(),
+                    favorite: false,
+                    frame_count: None,
+                    sequence_frames: vec![],
+                    pack_name: None,
+                    lod_variants: vec![],
+                    uproject_path: None,
+                    uasset_package: None,
+                    format_ext: None,
+                    resolution: None,
+                    width: None,
+                    height: None,
+                    classification_confidence: None,
+                    classification_source: None,
+                    user_locked: false,
+                    uniform_maps: HashMap::new(),
+                    substance_metadata: None,
+                    engine_version: None,
+                    variation_group: None,
+                    variation_count: None,
+                    variations: vec![],
+                },
+            ],
+        };
+        save_library(&lib_path, &store).unwrap();
+
+        let opts = BatchOptions {
+            library_path: lib_path.clone(),
+            type_map: tmp.join("material-types.yaml"),
+            thumbnails: true,
+            export_stubs_dir: Some(export_dir.clone()),
+            dcc: "unreal".to_string(),
+            engine: "redshift".to_string(),
+            filter: Some("crate".to_string()),
+        };
+
+        let summary = run_batch_pipeline(&opts).unwrap();
+        assert_eq!(summary.total_matched, 1);
+        assert_eq!(summary.thumbnails_generated, 1);
+        assert_eq!(summary.stubs_exported, 1);
+        assert!(summary.errors.is_empty(), "Unexpected errors: {:?}", summary.errors);
+
+        assert!(expected_preview.is_file());
+        let stub_file = export_dir.join("cratemesh_unreal.py");
+        assert!(stub_file.is_file());
+        assert!(!export_dir.join("stonewall_unreal.py").exists());
+
+        let updated = load_library(&lib_path).unwrap();
+        assert!(updated.items[0].preview_image.is_some());
+
+        let _ = fs::remove_file(&expected_preview);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

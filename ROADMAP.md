@@ -19,9 +19,9 @@ Asset Bridge follows a weekly release cadence during early preview (`v0.1.x`) wh
 - [x] Incremental background folder watcher (auto-rescan newly added files)
 
 ## `v0.3` — Studio & Community Ecosystem
-- [ ] Shared read-only studio index mode for NAS / network libraries with per-user path mapping
-- [ ] In-app community plugin installer with SHA-256 verification
-- [ ] Headless CLI batch pipelines for thumbnail pre-rendering and stub export
+- [x] Shared read-only studio index mode for NAS / network libraries with per-user path mapping
+- [x] In-app community plugin installer with SHA-256 verification
+- [x] Headless CLI batch pipelines for thumbnail pre-rendering and stub export
 
 ## `v1.0` — Production Release
 - [ ] Code-signed Windows & macOS installers

@@ -7,7 +7,9 @@ import {
   IconChevronRight,
   IconDownload,
   IconFolder,
+  IconLock,
   IconPlugConnected,
+  IconPlus,
   IconPuzzle,
   IconRefresh,
   IconTrash,
@@ -23,6 +25,7 @@ import {
   fetchFailedConnectorLogs,
   fetchPluginRegistry,
   fetchPlugins,
+  fetchStudioConfig,
   fetchWatcherStatus,
   installConnector,
   uninstallConnector,
@@ -33,7 +36,9 @@ import {
   PluginInfo,
   RegistryPluginEntry,
   saveSettings,
+  saveStudioConfig,
   SettingsState,
+  StudioConfig,
   testConnector,
   togglePlugin,
   toggleWatcher,
@@ -61,6 +66,7 @@ export function SettingsPage() {
   const [pluginTab, setPluginTab] = useState<"installed" | "registry">("installed");
   const [registrySearch, setRegistrySearch] = useState("");
   const [customPluginUrl, setCustomPluginUrl] = useState("");
+  const [customPluginSha256, setCustomPluginSha256] = useState("");
   const [pluginBusyId, setPluginBusyId] = useState<string | null>(null);
   const [pluginStatus, setPluginStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [togglingPluginId, setTogglingPluginId] = useState<string | null>(null);
@@ -79,6 +85,12 @@ export function SettingsPage() {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [watcherStatus, setWatcherStatus] = useState<WatcherStatus | null>(null);
   const [togglingWatcher, setTogglingWatcher] = useState(false);
+  const [studioConfig, setStudioConfig] = useState<StudioConfig>({
+    read_only: false,
+    path_mappings: [],
+  });
+  const [studioSaving, setStudioSaving] = useState(false);
+  const [studioStatus, setStudioStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refreshConnectors = () => {
     fetchConnectors()
@@ -114,7 +126,30 @@ export function SettingsPage() {
     fetchWatcherStatus()
       .then((st) => setWatcherStatus(st))
       .catch(() => {});
+    fetchStudioConfig()
+      .then((cfg) => setStudioConfig(cfg))
+      .catch(() => {});
   }, []);
+
+  const handleSaveStudioConfig = async () => {
+    setStudioSaving(true);
+    setStudioStatus(null);
+    try {
+      const cleaned: StudioConfig = {
+        read_only: studioConfig.read_only,
+        path_mappings: studioConfig.path_mappings
+          .map((m) => ({ from: m.from.trim(), to: m.to.trim() }))
+          .filter((m) => m.from.length > 0 && m.to.length > 0),
+      };
+      const savedCfg = await saveStudioConfig(cleaned);
+      setStudioConfig(savedCfg);
+      setStudioStatus({ ok: true, text: "Studio configuration saved" });
+    } catch (err: any) {
+      setStudioStatus({ ok: false, text: err?.message || "Failed to save studio configuration" });
+    } finally {
+      setStudioSaving(false);
+    }
+  };
 
   const handleToggleWatcher = async (nextEnabled: boolean) => {
     setTogglingWatcher(true);
@@ -284,11 +319,19 @@ export function SettingsPage() {
     setPluginBusyId(busyKey);
     setPluginStatus(null);
     try {
-      const updated = await installPlugin(params);
-      setPlugins(updated);
+      const res = await installPlugin(params);
+      setPlugins(res.plugins);
       refreshPluginState();
-      if (!params.id) setCustomPluginUrl("");
-      setPluginStatus({ ok: true, text: `Installed ${label}` });
+      if (!params.id) {
+        setCustomPluginUrl("");
+        setCustomPluginSha256("");
+      }
+      setPluginStatus({
+        ok: true,
+        text: res.verified_sha256
+          ? `Installed ${label} (SHA-256 verified)`
+          : `Installed ${label}`,
+      });
     } catch (err: any) {
       setPluginStatus({ ok: false, text: err?.message || `Failed to install ${label}` });
     } finally {
@@ -509,6 +552,136 @@ export function SettingsPage() {
         </label>
       </div>
 
+      <div className="p-5 rounded-lg border border-white/[0.06] bg-[#121419] space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-medium text-zinc-100 flex items-center gap-1.5">
+              <IconLock size={15} className="text-zinc-400" />
+              Studio / NAS Mode
+            </h2>
+            <p className="text-xs text-zinc-500">
+              Shared read-only index protection and per-user path remapping
+            </p>
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between py-2 border-t border-white/[0.06] cursor-pointer">
+          <div>
+            <div className="text-sm text-zinc-200">Read-Only Studio Index</div>
+            <div className="text-xs text-zinc-500">
+              Block library mutations (add, rescan, relink, consolidate, item edits)
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={studioConfig.read_only}
+            onChange={(e) =>
+              setStudioConfig((prev) => ({ ...prev, read_only: e.target.checked }))
+            }
+            className="w-4 h-4 accent-zinc-100"
+          />
+        </label>
+
+        <div className="space-y-2 pt-2 border-t border-white/[0.06]">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-medium text-zinc-300">Path Mappings (From -&gt; To)</div>
+              <div className="text-[11px] text-zinc-500">
+                Remap shared NAS prefixes (e.g. Z:\Assets -&gt; /Volumes/Assets) locally
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setStudioConfig((prev) => ({
+                  ...prev,
+                  path_mappings: [...prev.path_mappings, { from: "", to: "" }],
+                }))
+              }
+              className="px-2 py-1 bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] rounded text-[11px] text-zinc-200 flex items-center gap-1"
+            >
+              <IconPlus size={12} />
+              Add Mapping
+            </button>
+          </div>
+
+          {studioConfig.path_mappings.length === 0 ? (
+            <div className="text-[11px] text-zinc-500 py-1">
+              No path mappings configured.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {studioConfig.path_mappings.map((mapping, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="From (e.g. Z:\Assets)"
+                    value={mapping.from}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setStudioConfig((prev) => ({
+                        ...prev,
+                        path_mappings: prev.path_mappings.map((m, i) =>
+                          i === idx ? { ...m, from: val } : m
+                        ),
+                      }));
+                    }}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 border rounded-md text-xs font-mono text-zinc-200"
+                  />
+                  <span className="text-xs text-zinc-500 shrink-0">-&gt;</span>
+                  <input
+                    type="text"
+                    placeholder="To (e.g. /Volumes/Assets)"
+                    value={mapping.to}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setStudioConfig((prev) => ({
+                        ...prev,
+                        path_mappings: prev.path_mappings.map((m, i) =>
+                          i === idx ? { ...m, to: val } : m
+                        ),
+                      }));
+                    }}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 border rounded-md text-xs font-mono text-zinc-200"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Remove mapping"
+                    onClick={() =>
+                      setStudioConfig((prev) => ({
+                        ...prev,
+                        path_mappings: prev.path_mappings.filter((_, i) => i !== idx),
+                      }))
+                    }
+                    className="p-1.5 text-zinc-400 hover:text-red-300 bg-white/[0.04] hover:bg-red-950/50 border border-white/[0.08] rounded"
+                  >
+                    <IconTrash size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <div className="text-xs">
+              {studioStatus && (
+                <span className={studioStatus.ok ? "text-emerald-400" : "text-red-400"}>
+                  {studioStatus.text}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={studioSaving}
+              onClick={handleSaveStudioConfig}
+              className="px-3 py-1.5 bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-50 border border-white/[0.1] rounded-md text-xs font-medium text-zinc-100"
+            >
+              {studioSaving ? "Saving..." : "Save"}
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div className="p-5 rounded-lg border border-white/[0.06] bg-[#121419] space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -722,13 +895,27 @@ export function SettingsPage() {
                   type="button"
                   disabled={!customPluginUrl.trim() || pluginBusyId === "custom-url"}
                   onClick={() =>
-                    handleInstallPlugin({ url: customPluginUrl.trim() }, customPluginUrl.trim())
+                    handleInstallPlugin(
+                      {
+                        url: customPluginUrl.trim(),
+                        sha256: customPluginSha256.trim() || undefined,
+                      },
+                      customPluginUrl.trim()
+                    )
                   }
                   className="px-3 py-1.5 bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 rounded-md text-xs font-medium shrink-0"
                 >
                   {pluginBusyId === "custom-url" ? "Installing..." : "Install URL"}
                 </button>
               </div>
+              <input
+                id="custom-plugin-sha256"
+                type="text"
+                value={customPluginSha256}
+                onChange={(e) => setCustomPluginSha256(e.target.value)}
+                placeholder="Optional expected SHA-256 checksum (64 hex chars)"
+                className="w-full px-3 py-1.5 border rounded-md text-xs font-mono text-zinc-200"
+              />
               <p className="text-[11px] text-amber-300/80">
                 Only install plugins from authors you trust — plugins execute scripts inside your 3D applications.
               </p>
@@ -761,6 +948,18 @@ export function SettingsPage() {
                           <span className="text-sm font-medium text-zinc-200">{entry.name}</span>
                           <span className="text-[10px] font-mono text-zinc-500">v{entry.version}</span>
                           <span className="text-[11px] text-zinc-500">by {entry.author}</span>
+                          {entry.verified_sha256 || entry.sha256 ? (
+                            <span
+                              title={`SHA-256: ${entry.verified_sha256 || entry.sha256}`}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/50 text-emerald-300"
+                            >
+                              SHA-256 Verified
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/50 border border-amber-800/50 text-amber-300">
+                              Unverified
+                            </span>
+                          )}
                           {entry.installed && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/50 text-emerald-300">
                               Installed{entry.installed_version ? ` v${entry.installed_version}` : ""}

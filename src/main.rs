@@ -62,6 +62,9 @@ enum Commands {
         /// Path to material-types YAML config.
         #[arg(long, default_value = "material-types.yaml")]
         type_map: PathBuf,
+        /// Start in read-only studio index mode (or set ASSET_BRIDGE_READ_ONLY=1).
+        #[arg(long, default_value_t = false)]
+        read_only: bool,
     },
     /// Launch Asset Bridge in a borderless desktop window (starts server if needed).
     Desktop {
@@ -77,7 +80,47 @@ enum Commands {
         /// Path to material-types YAML config.
         #[arg(long, default_value = "material-types.yaml")]
         type_map: PathBuf,
+        /// Start in read-only studio index mode (or set ASSET_BRIDGE_READ_ONLY=1).
+        #[arg(long, default_value_t = false)]
+        read_only: bool,
     },
+    /// Run headless batch pipelines (thumbnail pre-rendering and/or DCC stub export).
+    Batch {
+        /// Path to the library JSON index (or set ASSET_BRIDGE_LIBRARY env var).
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Pre-render missing 3D thumbnails and .orbx previews for online items.
+        #[arg(long, default_value_t = false)]
+        thumbnails: bool,
+        /// Export DCC scripts/stubs for matching items into this directory.
+        #[arg(long)]
+        export_stubs: Option<PathBuf>,
+        /// Target DCC for stub export (unreal, cinema4d, blender, maya, houdini, or plugin).
+        #[arg(long, default_value = "unreal")]
+        dcc: String,
+        /// Render engine for DCC stub export (e.g. redshift, octane, arnold, cycles).
+        #[arg(long, default_value = "redshift")]
+        engine: String,
+        /// Optional case-insensitive filter matching item name, tags, or category.
+        #[arg(long)]
+        filter: Option<String>,
+        /// Path to material-types YAML config.
+        #[arg(long, default_value = "material-types.yaml")]
+        type_map: PathBuf,
+        /// Print structured JSON summary.
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
+}
+
+fn resolve_library_path(library: Option<PathBuf>) -> PathBuf {
+    library
+        .or_else(|| {
+            std::env::var_os("ASSET_BRIDGE_LIBRARY")
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| PathBuf::from(asset_bridge::library::DEFAULT_LIBRARY_FILE))
 }
 
 fn main() {
@@ -131,14 +174,12 @@ fn main() {
             dist,
             library,
             type_map,
+            read_only,
         } => {
-            let library_path = library
-                .or_else(|| {
-                    std::env::var_os("ASSET_BRIDGE_LIBRARY")
-                        .filter(|s| !s.is_empty())
-                        .map(PathBuf::from)
-                })
-                .unwrap_or_else(|| PathBuf::from(asset_bridge::library::DEFAULT_LIBRARY_FILE));
+            if read_only {
+                asset_bridge::library::set_studio_read_only_override(true);
+            }
+            let library_path = resolve_library_path(library);
             if let Err(e) =
                 asset_bridge::server::serve_with_options(port, dist, library_path, type_map)
             {
@@ -151,19 +192,78 @@ fn main() {
             dist,
             library,
             type_map,
+            read_only,
         } => {
-            let library_path = library
-                .or_else(|| {
-                    std::env::var_os("ASSET_BRIDGE_LIBRARY")
-                        .filter(|s| !s.is_empty())
-                        .map(PathBuf::from)
-                })
-                .unwrap_or_else(|| PathBuf::from(asset_bridge::library::DEFAULT_LIBRARY_FILE));
+            if read_only {
+                asset_bridge::library::set_studio_read_only_override(true);
+            }
+            let library_path = resolve_library_path(library);
             if let Err(e) =
                 asset_bridge::desktop::run_desktop(port, dist, library_path, type_map)
             {
                 eprintln!("Desktop launch failed: {}", e);
                 std::process::exit(1);
+            }
+        }
+        Commands::Batch {
+            library,
+            thumbnails,
+            export_stubs,
+            dcc,
+            engine,
+            filter,
+            type_map,
+            json,
+        } => {
+            let opts = asset_bridge::library::BatchOptions {
+                library_path: resolve_library_path(library),
+                type_map,
+                thumbnails,
+                export_stubs_dir: export_stubs,
+                dcc,
+                engine,
+                filter,
+            };
+            match asset_bridge::library::run_batch_pipeline(&opts) {
+                Ok(summary) => {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&summary)
+                                .unwrap_or_else(|_| "{}".to_string())
+                        );
+                    } else {
+                        println!(
+                            "Batch complete: {} matched, {} thumbnails generated, {} stubs exported ({} errors)",
+                            summary.total_matched,
+                            summary.thumbnails_generated,
+                            summary.stubs_exported,
+                            summary.errors.len()
+                        );
+                        for err in &summary.errors {
+                            eprintln!("  error: {}", err);
+                        }
+                    }
+                    if !summary.errors.is_empty() {
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    if json {
+                        let summary = asset_bridge::library::BatchSummary {
+                            errors: vec![e.to_string()],
+                            ..Default::default()
+                        };
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&summary)
+                                .unwrap_or_else(|_| "{}".to_string())
+                        );
+                    } else {
+                        eprintln!("Batch pipeline failed: {}", e);
+                    }
+                    std::process::exit(1);
+                }
             }
         }
     }

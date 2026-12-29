@@ -2,6 +2,7 @@ use crate::connectors::bridge_home_dir;
 use crate::exporters::sanitize_dcc_node_name;
 use crate::AssetStub;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
@@ -396,6 +397,8 @@ pub struct RegistryPluginEntry {
     #[serde(default)]
     pub sha256: Option<String>,
     #[serde(default)]
+    pub verified_sha256: Option<String>,
+    #[serde(default)]
     pub min_app_version: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -447,6 +450,12 @@ pub fn merge_registry_with_installed(
         .map(|p| (p.manifest.id.as_str(), p))
         .collect();
     for entry in &mut entries {
+        entry.verified_sha256 = entry
+            .sha256
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase());
         if let Some(inst) = by_id.get(entry.id.as_str()) {
             entry.installed = true;
             entry.installed_version = Some(inst.manifest.version.clone());
@@ -542,49 +551,19 @@ fn is_safe_plugin_id(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
 fn compute_sha256_hex(file_path: &Path) -> io::Result<String> {
-    #[cfg(target_os = "windows")]
-    {
-        let escaped = file_path.to_string_lossy().replace('\'', "''");
-        let cmd = format!("(Get-FileHash -LiteralPath '{escaped}' -Algorithm SHA256).Hash");
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &cmd])
-            .output()?;
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_lowercase());
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(out) = Command::new("shasum").args(["-a", "256"]).arg(file_path).output()
-            && out.status.success()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(hash) = text.split_whitespace().next() {
-                return Ok(hash.to_lowercase());
-            }
-        }
-    }
-    if let Ok(out) = Command::new("sha256sum").arg(file_path).output()
-        && out.status.success()
-    {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(hash) = text.split_whitespace().next() {
-            return Ok(hash.to_lowercase());
-        }
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        if let Ok(out) = Command::new("shasum").args(["-a", "256"]).arg(file_path).output()
-            && out.status.success()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(hash) = text.split_whitespace().next() {
-                return Ok(hash.to_lowercase());
-            }
-        }
-    }
-    Err(io::Error::other("Could not compute SHA-256 hash"))
+    let bytes = fs::read(file_path)?;
+    Ok(sha256_hex(&bytes))
 }
 
 fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> io::Result<()> {
@@ -798,7 +777,7 @@ pub fn install_plugin_from_url_to(
     id_hint: Option<&str>,
     expected_sha256: Option<&str>,
     user_plugins_dir: &Path,
-) -> io::Result<()> {
+) -> io::Result<Option<String>> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err(io::Error::new(
@@ -815,7 +794,7 @@ pub fn install_plugin_from_url_to(
     ));
     fs::create_dir_all(&temp_dir)?;
 
-    let res = (|| -> io::Result<()> {
+    let res = (|| -> io::Result<Option<String>> {
         let zip_path = temp_dir.join("plugin.zip");
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
             let mut ok = false;
@@ -849,15 +828,20 @@ pub fn install_plugin_from_url_to(
             fs::copy(&src_path, &zip_path)?;
         }
 
-        if let Some(expected) = expected_sha256.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let verified_sha256 = if let Some(expected) =
+            expected_sha256.map(|s| s.trim()).filter(|s| !s.is_empty())
+        {
             let actual = compute_sha256_hex(&zip_path)?;
             if !actual.eq_ignore_ascii_case(expected) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("SHA-256 mismatch: expected {expected}, got {actual}"),
+                    format!("SHA-256 checksum mismatch: expected {expected}, got {actual}"),
                 ));
             }
-        }
+            Some(actual)
+        } else {
+            None
+        };
 
         let extracted_dir = temp_dir.join("extracted");
         validate_zip_entries_before_extract(&zip_path)?;
@@ -895,21 +879,70 @@ pub fn install_plugin_from_url_to(
             fs::remove_dir_all(&dest_dir)?;
         }
         copy_dir_recursive(&plugin_root, &dest_dir)?;
-        Ok(())
+        Ok(verified_sha256)
     })();
 
     let _ = fs::remove_dir_all(&temp_dir);
     res
 }
 
+fn resolve_expected_sha256(
+    url: &str,
+    id_hint: Option<&str>,
+    expected_sha256: Option<&str>,
+) -> Option<String> {
+    if let Some(s) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(s.to_string());
+    }
+    let registry = fetch_plugin_registry();
+    let trimmed_url = url.trim();
+    let trimmed_id = id_hint.map(str::trim).filter(|s| !s.is_empty());
+    registry
+        .into_iter()
+        .find(|entry| {
+            trimmed_id.is_some_and(|id| entry.id == id) || entry.download_url == trimmed_url
+        })
+        .and_then(|entry| entry.sha256)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub fn install_plugin_from_url(
     url: &str,
     id_hint: Option<&str>,
     expected_sha256: Option<&str>,
-) -> io::Result<Vec<PluginInfo>> {
+) -> io::Result<(Vec<PluginInfo>, Option<String>)> {
     let user_dir = bridge_home_dir().join("plugins");
-    install_plugin_from_url_to(url, id_hint, expected_sha256, &user_dir)?;
-    Ok(load_all_plugins())
+    let effective_sha = resolve_expected_sha256(url, id_hint, expected_sha256);
+    let verified = install_plugin_from_url_to(
+        url,
+        id_hint,
+        effective_sha.as_deref(),
+        &user_dir,
+    )?;
+    Ok((load_all_plugins(), verified))
+}
+
+pub fn install_plugin_from_zip_to(
+    zip_path: &Path,
+    id_hint: Option<&str>,
+    expected_sha256: Option<&str>,
+    user_plugins_dir: &Path,
+) -> io::Result<Option<String>> {
+    install_plugin_from_url_to(
+        &zip_path.to_string_lossy(),
+        id_hint,
+        expected_sha256,
+        user_plugins_dir,
+    )
+}
+
+pub fn install_plugin_from_zip(
+    zip_path: &Path,
+    id_hint: Option<&str>,
+    expected_sha256: Option<&str>,
+) -> io::Result<(Vec<PluginInfo>, Option<String>)> {
+    install_plugin_from_url(&zip_path.to_string_lossy(), id_hint, expected_sha256)
 }
 
 pub fn uninstall_plugin_from(id: &str, user_plugins_dir: &Path) -> io::Result<()> {
@@ -1125,6 +1158,7 @@ mod tests {
                 description: "Unity".to_string(),
                 download_url: "https://example.com/u.zip".to_string(),
                 sha256: None,
+                verified_sha256: None,
                 min_app_version: None,
                 tags: vec![],
                 installed: false,
@@ -1139,6 +1173,7 @@ mod tests {
                 description: "Godot".to_string(),
                 download_url: "https://example.com/g.zip".to_string(),
                 sha256: None,
+                verified_sha256: None,
                 min_app_version: None,
                 tags: vec![],
                 installed: false,
@@ -1311,5 +1346,67 @@ mod tests {
                 entry.id
             );
         }
+    }
+
+    #[test]
+    fn test_sha256_hex() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn test_install_rejects_mismatched_sha256_before_extraction() {
+        let base = std::env::temp_dir().join(format!("ab_plugin_sha_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src_plugin");
+        let user_plugins = base.join("user_plugins");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&user_plugins).unwrap();
+
+        fs::write(
+            src.join("plugin.json"),
+            r#"{"id":"sha-test-plugin","name":"SHA Test","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let zip_path = base.join("sha-test-plugin.zip");
+        create_test_zip(&src, &zip_path);
+
+        let wrong_hash = "0000000000000000000000000000000000000000000000000000000000000000";
+        let err = install_plugin_from_zip_to(
+            &zip_path,
+            None,
+            Some(wrong_hash),
+            &user_plugins,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(
+            err.to_string().contains("mismatch"),
+            "unexpected error message: {}",
+            err
+        );
+        assert!(
+            !user_plugins.join("sha-test-plugin").exists(),
+            "plugin directory should not be created on SHA-256 mismatch"
+        );
+
+        let actual_hash = sha256_hex(&fs::read(&zip_path).unwrap());
+        let verified = install_plugin_from_zip_to(
+            &zip_path,
+            None,
+            Some(&actual_hash.to_uppercase()),
+            &user_plugins,
+        )
+        .unwrap();
+        assert_eq!(verified.as_deref(), Some(actual_hash.as_str()));
+        assert!(user_plugins.join("sha-test-plugin").join("plugin.json").is_file());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
