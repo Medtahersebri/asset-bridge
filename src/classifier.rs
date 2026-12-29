@@ -469,7 +469,7 @@ pub fn canonical_variation_key(name: &str) -> String {
     let mut cleaned = name.trim().to_lowercase();
     for ext in [
         ".png", ".jpg", ".jpeg", ".webp", ".tga", ".tif", ".tiff", ".exr", ".hdr", ".sbsar",
-        ".fbx", ".obj", ".glb", ".gltf", ".uasset",
+        ".fbx", ".obj", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz", ".uasset",
     ] {
         if let Some(stripped) = cleaned.strip_suffix(ext) {
             cleaned = stripped.to_string();

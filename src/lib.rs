@@ -3,6 +3,7 @@ pub mod connectors;
 pub mod desktop;
 pub mod exporters;
 pub mod library;
+pub mod model_thumb;
 pub mod plugins;
 pub mod server;
 pub mod substance;

@@ -449,6 +449,47 @@ fn test_generate_webp_with_rust_fallback_sdr_and_hdr() {
     assert!(generate_webp_with_rust_fallback(&hdr_src, &hdr_dest, 128, true));
     assert!(hdr_dest.is_file());
     let decoded_hdr = image::open(&hdr_dest).expect("valid tone-mapped webp output");
-    assert_eq!(decoded_hdr.width(), 64);
-    assert_eq!(decoded_hdr.height(), 32);
+    assert!(decoded_hdr.width() == 64 && decoded_hdr.height() == 32);
+}
+
+#[test]
+fn test_server_watcher_status_and_toggle() {
+    let tmp = TempDirGuard::new("watcher_api");
+    let dist_dir = tmp.path().join("dist");
+    fs::create_dir_all(&dist_dir).unwrap();
+    let lib_path = tmp.path().join("library.json");
+    save_library(&lib_path, &LibraryStore::default()).unwrap();
+
+    let port = spawn_test_server(&lib_path, &dist_dir);
+
+    let (code_get, _, body_get) = send_raw_http(
+        port,
+        &format!("GET /api/watcher/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"),
+    );
+    assert_eq!(code_get, 200);
+    let st: serde_json::Value = serde_json::from_slice(&body_get).unwrap();
+    assert_eq!(st["interval_secs"].as_u64(), Some(30));
+
+    let payload = r#"{"enabled":false}"#;
+    let (code_post1, _, body_post1) = send_raw_http(
+        port,
+        &format!(
+            "POST /api/watcher/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        ),
+    );
+    assert_eq!(code_post1, 200);
+    let st1: serde_json::Value = serde_json::from_slice(&body_post1).unwrap();
+    assert_eq!(st1["enabled"].as_bool(), Some(false));
+
+    let (code_post2, _, body_post2) = send_raw_http(
+        port,
+        &format!(
+            "POST /api/watcher/toggle HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(code_post2, 200);
+    let st2: serde_json::Value = serde_json::from_slice(&body_post2).unwrap();
+    assert_eq!(st2["enabled"].as_bool(), Some(true));
 }

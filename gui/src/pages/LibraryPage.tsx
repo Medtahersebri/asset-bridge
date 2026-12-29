@@ -5,6 +5,8 @@ import {
   IconBox,
   IconCheck,
   IconCopy,
+  IconEye,
+  IconEyeOff,
   IconFolderOpen,
   IconFolderPlus,
   IconGripVertical,
@@ -38,6 +40,7 @@ import {
   fetchLibrary,
   fetchLibraryJob,
   fetchPlugins,
+  fetchWatcherStatus,
   JobStatus,
   LibraryItem,
   LibraryStore,
@@ -57,7 +60,9 @@ import {
   saveSettings,
   sendToActiveDcc,
   smartClassifyLibrary,
+  toggleWatcher,
   updateLibraryItem,
+  WatcherStatus,
 } from "@/utils/tauri";
 import { AddToLibraryModal } from "@/components/AddToLibraryModal";
 import { FolderPickerModal } from "@/components/FolderPickerModal";
@@ -282,6 +287,7 @@ export function LibraryPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [groupVariants, setGroupVariants] = useState(true);
   const [groupVariations, setGroupVariations] = useState(false);
+  const [watcherStatus, setWatcherStatus] = useState<WatcherStatus | null>(null);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [tutorialDismissed, setTutorialDismissed] = useState<boolean>(() => {
@@ -383,6 +389,7 @@ export function LibraryPage() {
   useEffect(() => {
     fetchConnectors().then(setConnectors).catch(() => {});
     fetchPlugins().then(setPlugins).catch(() => {});
+    fetchWatcherStatus().then(setWatcherStatus).catch(() => {});
     fetchLibrary()
       .then(setStore)
       .catch(console.error)
@@ -1098,6 +1105,31 @@ export function LibraryPage() {
               )}
               <button
                 type="button"
+                onClick={async () => {
+                  try {
+                    const next = await toggleWatcher();
+                    setWatcherStatus(next);
+                  } catch (err) {
+                    console.error(err);
+                  }
+                }}
+                className={cn(
+                  "p-0.5 transition-colors",
+                  watcherStatus?.enabled
+                    ? "text-emerald-400 hover:text-emerald-300"
+                    : "text-zinc-500 hover:text-zinc-200"
+                )}
+                title={
+                  watcherStatus?.enabled
+                    ? `Auto-Watch ON (${watcherStatus.interval_secs}s)`
+                    : "Auto-Watch OFF (click to enable)"
+                }
+                aria-label="Toggle Auto-Watch"
+              >
+                {watcherStatus?.enabled ? <IconEye size={13} /> : <IconEyeOff size={13} />}
+              </button>
+              <button
+                type="button"
                 onClick={() => setAddOpen(true)}
                 className="text-zinc-500 hover:text-zinc-100 p-0.5"
                 title="Add Folder"
@@ -1703,6 +1735,31 @@ export function LibraryPage() {
               <p className="text-xs text-zinc-500 leading-relaxed">
                 Add a local folder containing 3D models, materials, HDRIs, gobos, or image sequences.
               </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const next = await toggleWatcher();
+                    setWatcherStatus(next);
+                  } catch (err) {
+                    console.error(err);
+                  }
+                }}
+                className={cn(
+                  "p-0.5 transition-colors",
+                  watcherStatus?.enabled
+                    ? "text-emerald-400 hover:text-emerald-300"
+                    : "text-zinc-500 hover:text-zinc-200"
+                )}
+                title={
+                  watcherStatus?.enabled
+                    ? `Auto-Watch ON (${watcherStatus.interval_secs}s)`
+                    : "Auto-Watch OFF (click to enable)"
+                }
+                aria-label="Toggle Auto-Watch"
+              >
+                {watcherStatus?.enabled ? <IconEye size={13} /> : <IconEyeOff size={13} />}
+              </button>
               <button
                 type="button"
                 onClick={() => setAddOpen(true)}

@@ -12,10 +12,11 @@ Asset Bridge follows a weekly release cadence during early preview (`v0.1.x`) wh
 - [x] Duplicate and near-duplicate material variation grouping
 
 ## `v0.2` — Asset Workflows & Scale
-- [ ] Megascans / Fab / KitBash smart importers (LOD selector, foliage/decal presets)
-- [ ] Offscreen 3D model thumbnail generation (`.obj`, `.glb`, `.gltf`, `.fbx`)
-- [ ] Native USD (`.usd`, `.usda`, `.usdc`) indexing, preview, and DCC export
-- [ ] Incremental background folder watcher (auto-rescan newly added files)
+- [x] Megascans / Fab / KitBash smart importers (LOD selector, foliage/decal presets)
+- [x] Offscreen 3D model thumbnail generation (`.obj`, `.glb`, `.gltf`, `.fbx`)
+- [x] Native USD (`.usd`, `.usda`, `.usdc`) indexing, preview, and DCC export
+- [x] Octane Standalone plugin (`.ocs` / `.orbx` discovery, preview extraction, and bridge)
+- [x] Incremental background folder watcher (auto-rescan newly added files)
 
 ## `v0.3` — Studio & Community Ecosystem
 - [ ] Shared read-only studio index mode for NAS / network libraries with per-user path mapping

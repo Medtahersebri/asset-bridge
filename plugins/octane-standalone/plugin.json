@@ -1,0 +1,22 @@
+{
+  "id": "octane-standalone",
+  "name": "Octane Standalone",
+  "version": "1.0.0",
+  "author": "Asset Bridge",
+  "description": "Adds Octane Standalone scene and package discovery (.ocs, .orbx) with embedded ORBX preview extraction and smart classification rules.",
+  "formats": [
+    {
+      "extensions": ["ocs", "orbx"],
+      "kind": "model",
+      "category": "octane",
+      "tags": ["octane", "orbx", "ocs"]
+    }
+  ],
+  "classification_rules": [
+    {
+      "tokens": ["octane", "orbx", "ocs"],
+      "category": "octane",
+      "tags": ["octane", "orbx", "ocs"]
+    }
+  ]
+}

@@ -638,3 +638,24 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   if (!resp.ok) throw new Error("Failed to check for updates");
   return resp.json();
 }
+
+export interface WatcherStatus {
+  enabled: boolean;
+  running: boolean;
+  interval_secs: number;
+  last_check: string | null;
+  last_change_detected: string | null;
+  changes_detected_total: number;
+  watching_sources: number;
+  last_synced_source: string | null;
+}
+
+export async function fetchWatcherStatus(): Promise<WatcherStatus> {
+  const resp = await fetch("/api/watcher/status");
+  if (!resp.ok) throw new Error("Failed to fetch watcher status");
+  return resp.json();
+}
+
+export async function toggleWatcher(enabled?: boolean): Promise<WatcherStatus> {
+  return postJson<WatcherStatus>("/api/watcher/toggle", enabled === undefined ? {} : { enabled });
+}

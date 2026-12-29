@@ -23,6 +23,7 @@ import {
   fetchFailedConnectorLogs,
   fetchPluginRegistry,
   fetchPlugins,
+  fetchWatcherStatus,
   installConnector,
   uninstallConnector,
   installPlugin,
@@ -35,8 +36,10 @@ import {
   SettingsState,
   testConnector,
   togglePlugin,
+  toggleWatcher,
   uninstallPlugin,
   UpdateCheckResult,
+  WatcherStatus,
 } from "@/utils/tauri";
 import { FolderPickerModal } from "@/components/FolderPickerModal";
 
@@ -74,6 +77,8 @@ export function SettingsPage() {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [watcherStatus, setWatcherStatus] = useState<WatcherStatus | null>(null);
+  const [togglingWatcher, setTogglingWatcher] = useState(false);
 
   const refreshConnectors = () => {
     fetchConnectors()
@@ -106,7 +111,23 @@ export function SettingsPage() {
     checkForUpdates()
       .then((res) => setUpdateInfo(res))
       .catch(() => {});
+    fetchWatcherStatus()
+      .then((st) => setWatcherStatus(st))
+      .catch(() => {});
   }, []);
+
+  const handleToggleWatcher = async (nextEnabled: boolean) => {
+    setTogglingWatcher(true);
+    try {
+      const st = await toggleWatcher(nextEnabled);
+      setWatcherStatus(st);
+      update("autoScan", st.enabled);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setTogglingWatcher(false);
+    }
+  };
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
@@ -462,6 +483,27 @@ export function SettingsPage() {
             type="checkbox"
             checked={settings.includeHidden}
             onChange={(e) => update("includeHidden", e.target.checked)}
+            className="w-4 h-4 accent-zinc-100"
+          />
+        </label>
+        <label className="flex items-center justify-between py-2 border-t border-white/[0.06] cursor-pointer">
+          <div>
+            <div className="text-sm text-zinc-200">Auto-Watch Library Folders</div>
+            <div className="text-xs text-zinc-500">
+              {watcherStatus
+                ? `Checks ${watcherStatus.watching_sources} online collection(s) every ${watcherStatus.interval_secs}s${
+                    watcherStatus.changes_detected_total > 0
+                      ? ` · ${watcherStatus.changes_detected_total} sync(s)`
+                      : ""
+                  }`
+                : "Periodically scan online collections for new or modified assets"}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            disabled={togglingWatcher}
+            checked={watcherStatus ? watcherStatus.enabled : settings.autoScan}
+            onChange={(e) => handleToggleWatcher(e.target.checked)}
             className="w-4 h-4 accent-zinc-100"
           />
         </label>

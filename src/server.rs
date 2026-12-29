@@ -6,10 +6,11 @@ use crate::connectors::{
 use crate::library::{
     add_or_rescan_source_with_progress, analyze_item_uniform_maps,
     batch_render_sbs_with_progress, bulk_update_library_items, consolidate_collection_with_progress,
-    export_library_items, group_library_resolutions, group_library_variations, load_library,
-    relink_library_source, remove_library_source,
-    render_sbs_preview_item, send_to_active_dcc_with_variant, set_item_preview_image,
-    smart_classify_library_with_progress, update_library_item, DEFAULT_LIBRARY_FILE,
+    export_library_items, get_watcher_status, group_library_resolutions, group_library_variations,
+    load_library, relink_library_source, remove_library_source, render_sbs_preview_item,
+    send_to_active_dcc_with_variant, set_item_preview_image, set_watcher_enabled,
+    smart_classify_library_with_progress, spawn_library_watcher, toggle_watcher,
+    update_library_item, DEFAULT_LIBRARY_FILE,
 };
 use crate::plugins::{
     fetch_plugin_registry, install_plugin_from_url, load_all_plugins, resolve_plugin_file,
@@ -383,6 +384,13 @@ pub fn serve_listener(
         port,
     });
 
+    spawn_library_watcher(
+        config.library_path.clone(),
+        config.type_map_path.clone(),
+        || job_state().lock().map(|j| j.active).unwrap_or(false),
+        |lib_path| invalidate_source_roots_cache(lib_path),
+    );
+
     for stream in listener.incoming().flatten() {
         let cfg = Arc::clone(&config);
         std::thread::spawn(move || {
@@ -495,6 +503,26 @@ fn handle_connection(mut stream: TcpStream, config: &Arc<ServerConfig>) -> std::
     match (method, path) {
         ("GET", "/api/health") => {
             send_json(&mut stream, "200 OK", &serde_json::json!({ "ok": true }), &cors)
+        }
+        ("GET", "/api/watcher/status") => {
+            let status = get_watcher_status();
+            send_json(&mut stream, "200 OK", &status, &cors)
+        }
+        ("POST", "/api/watcher/toggle") => {
+            #[derive(Deserialize, Default)]
+            struct WatcherToggleRequest {
+                enabled: Option<bool>,
+            }
+            let req: WatcherToggleRequest = if body.is_empty() {
+                WatcherToggleRequest::default()
+            } else {
+                serde_json::from_slice(&body).unwrap_or_default()
+            };
+            let status = match req.enabled {
+                Some(en) => set_watcher_enabled(en),
+                None => toggle_watcher(),
+            };
+            send_json(&mut stream, "200 OK", &status, &cors)
         }
         ("GET", "/api/update-check") => {
             let res = check_for_updates();

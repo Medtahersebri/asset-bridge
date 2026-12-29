@@ -1278,4 +1278,38 @@ mod tests {
 
         let _ = fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn test_octane_standalone_manifest_and_registry() {
+        let manifest_raw = fs::read_to_string("plugins/octane-standalone/plugin.json").unwrap();
+        let manifest: PluginManifest = serde_json::from_str(&manifest_raw).unwrap();
+        assert_eq!(manifest.id, "octane-standalone");
+        assert_eq!(manifest.formats.len(), 1);
+        assert_eq!(
+            manifest.formats[0].extensions,
+            vec!["ocs".to_string(), "orbx".to_string()]
+        );
+        assert_eq!(manifest.formats[0].category, "octane");
+        assert_eq!(
+            manifest.formats[0].tags,
+            vec!["octane".to_string(), "orbx".to_string(), "ocs".to_string()]
+        );
+        assert_eq!(manifest.classification_rules.len(), 1);
+        assert_eq!(
+            manifest.classification_rules[0].tokens,
+            vec!["octane".to_string(), "orbx".to_string(), "ocs".to_string()]
+        );
+
+        let reg_raw = fs::read_to_string("plugins/registry.json").unwrap();
+        let entries = parse_registry_json(&reg_raw);
+        let octane = entries.iter().find(|e| e.id == "octane-standalone").unwrap();
+        assert!(octane.download_url.starts_with("https://github.com/Medtahersebri/asset-bridge/releases/latest/download/"));
+        for entry in &entries {
+            assert!(
+                !entry.download_url.contains("asset-bridge/asset-bridge-plugins"),
+                "placeholder URL still present in {}",
+                entry.id
+            );
+        }
+    }
 }

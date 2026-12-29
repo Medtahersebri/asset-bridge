@@ -16,8 +16,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex, TryLockError};
+use std::time::{Duration, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 static LIBRARY_SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -501,6 +502,35 @@ pub fn extract_smart_tags(rel_path: &str, kind: &AssetKind, category: &str) -> V
     };
     push(kind_tag.to_string(), &mut tags, &mut seen);
 
+    let lower_path = rel_path.to_lowercase();
+    if lower_path.ends_with(".usd")
+        || lower_path.ends_with(".usda")
+        || lower_path.ends_with(".usdc")
+        || lower_path.ends_with(".usdz")
+    {
+        push("usd".to_string(), &mut tags, &mut seen);
+    }
+    if lower_path.contains("megascans") || lower_path.contains("quixel") {
+        push("megascans".to_string(), &mut tags, &mut seen);
+    }
+    if lower_path.contains("kitbash") || lower_path.contains("kb3d") {
+        push("kitbash".to_string(), &mut tags, &mut seen);
+    }
+    if lower_path.contains("atlas") {
+        push("atlas".to_string(), &mut tags, &mut seen);
+    }
+    if category == "foliage"
+        || lower_path.contains("foliage")
+        || lower_path.contains("3d_plant")
+        || lower_path.contains("3dplant")
+        || lower_path.contains("botanical")
+    {
+        push("foliage".to_string(), &mut tags, &mut seen);
+    }
+    if category == "decals" || *kind == AssetKind::Decal || lower_path.contains("decal") {
+        push("decal".to_string(), &mut tags, &mut seen);
+    }
+
     for seg in rel_path.split('/') {
         for tok in split_tokens(seg) {
             if !is_noise_token(&tok) && tags.len() < 12 {
@@ -568,6 +598,112 @@ fn find_preview_image(
     texture_overrides
         .get("BASE_COLOR")
         .map(|rel| normalize_path(&root.join(rel)))
+}
+
+const MAX_ORBX_ZIP_ENTRIES: usize = 2048;
+const MAX_ORBX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Safely inspect an `.orbx` (ZIP-format Octane package) central directory and extract an embedded
+/// preview image (`preview.png`, `thumbnail.png`, `*.png`/`*.jpg`) into `previews_dir`.
+pub fn extract_orbx_preview_to(
+    path: &Path,
+    previews_dir: &Path,
+    item_id: &str,
+) -> Option<String> {
+    use std::io::Read;
+
+    let file = fs::File::open(path).ok()?;
+    let reader = io::BufReader::new(file);
+    let mut archive = zip::ZipArchive::new(reader).ok()?;
+
+    let entry_count = archive.len().min(MAX_ORBX_ZIP_ENTRIES);
+    // Tuple: (priority_tier, path_depth, neg_size, index, out_ext)
+    // Lower priority_tier and lower path_depth are preferred.
+    let mut best: Option<(u8, usize, std::cmp::Reverse<u64>, usize, &'static str)> = None;
+
+    for i in 0..entry_count {
+        let Ok(entry) = archive.by_index(i) else {
+            continue;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let raw_name = entry.name();
+        if raw_name.contains("..") || raw_name.starts_with('/') || raw_name.starts_with('\\') {
+            continue;
+        }
+        let Some(safe_rel) = entry.enclosed_name() else {
+            continue;
+        };
+        let Some(ext_os) = safe_rel.extension() else {
+            continue;
+        };
+        let ext = ext_os.to_string_lossy().to_lowercase();
+        let out_ext: &'static str = match ext.as_str() {
+            "png" => "png",
+            "jpg" | "jpeg" => "jpg",
+            _ => continue,
+        };
+        if entry.size() == 0 || entry.size() > MAX_ORBX_PREVIEW_BYTES {
+            continue;
+        }
+
+        let file_name = safe_rel
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let stem = safe_rel
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+
+        let priority = if matches!(file_name.as_str(), "preview.png" | "preview.jpg" | "preview.jpeg") {
+            0
+        } else if matches!(
+            file_name.as_str(),
+            "thumbnail.png" | "thumbnail.jpg" | "thumbnail.jpeg" | "thumb.png" | "thumb.jpg" | "thumb.jpeg"
+        ) {
+            1
+        } else if stem.contains("preview") || stem.contains("thumb") || stem.contains("render") {
+            2
+        } else {
+            3
+        };
+
+        let depth = safe_rel.components().count();
+        let candidate = (priority, depth, std::cmp::Reverse(entry.size()), i, out_ext);
+        if best.map(|b| candidate < b).unwrap_or(true) {
+            best = Some(candidate);
+        }
+    }
+
+    let (_, _, _, best_idx, out_ext) = best?;
+    let entry = archive.by_index(best_idx).ok()?;
+    let mut buf = Vec::new();
+    if entry
+        .take(MAX_ORBX_PREVIEW_BYTES + 1)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return None;
+    }
+    if buf.is_empty() || (buf.len() as u64) > MAX_ORBX_PREVIEW_BYTES {
+        return None;
+    }
+    if image::load_from_memory(&buf).is_err() {
+        return None;
+    }
+
+    fs::create_dir_all(previews_dir).ok()?;
+    let out_path = previews_dir.join(format!("{item_id}.{out_ext}"));
+    fs::write(&out_path, &buf).ok()?;
+    Some(normalize_path(&out_path))
+}
+
+/// Extract an embedded preview image from an `.orbx` package into the default previews cache.
+pub fn extract_orbx_preview(path: &Path, item_id: &str) -> Option<String> {
+    let previews_dir = crate::connectors::bridge_home_dir().join("previews");
+    extract_orbx_preview_to(path, &previews_dir, item_id)
 }
 
 fn sanitize_id(s: &str) -> String {
@@ -898,7 +1034,7 @@ fn split_lod_stem(stem: &str) -> Option<(String, u32)> {
         return None;
     }
     let num = digits.parse::<u32>().ok()?;
-    for sep in ["_lod", "-lod", " lod"] {
+    for sep in ["_lod_", "-lod-", "_lod", "-lod", " lod"] {
         if trimmed.len() >= sep.len() {
             let split_at = trimmed.len() - sep.len();
             if trimmed.is_char_boundary(split_at)
@@ -1112,7 +1248,9 @@ where
                 }
             }
         }
-        let preview_image = find_preview_image(&parent, root_dir, &texture_overrides);
+        let item_id = format!("{}_{}", source_id, sanitize_id(&rel_norm));
+        let preview_image = find_preview_image(&parent, root_dir, &texture_overrides)
+            .or_else(|| crate::model_thumb::ensure_model_preview(primary_path, &item_id));
 
         let item_name = if variants.len() > 1 {
             base_stem
@@ -1139,7 +1277,6 @@ where
             }
         }
 
-        let item_id = format!("{}_{}", source_id, sanitize_id(&rel_norm));
         new_items.push(LibraryItem {
             id: item_id.clone(),
             source_id: source_id.clone(),
@@ -1390,6 +1527,14 @@ where
         };
         let mut preview_image = if kind == AssetKind::Sbsar {
             crate::substance::extract_substance_preview(path, root_dir, &item_id).or_else(|| {
+                find_preview_image(
+                    path.parent().unwrap_or(root_dir),
+                    root_dir,
+                    &HashMap::new(),
+                )
+            })
+        } else if ext == "orbx" {
+            extract_orbx_preview(path, &item_id).or_else(|| {
                 find_preview_image(
                     path.parent().unwrap_or(root_dir),
                     root_dir,
@@ -3238,4 +3383,356 @@ mod tests {
         assert_eq!(other_pack.variation_group, None);
         assert!(other_pack.variations.is_empty());
     }
+
+    fn make_test_png_bytes(r: u8, g: u8, b: u8) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(4, 4, image::Rgb([r, g, b]));
+        let mut cursor = io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .unwrap();
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn test_extract_orbx_preview_prefers_preview_png_and_blocks_zip_slip() {
+        use std::io::Write;
+
+        let base = std::env::temp_dir().join(format!("ab_orbx_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let previews_dir = base.join("previews");
+        fs::create_dir_all(&base).unwrap();
+
+        let orbx_path = base.join("material.orbx");
+        {
+            let file = fs::File::create(&orbx_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+
+            // Zip Slip entry should be ignored even if named preview.png
+            zw.start_file("../evil/preview.png", opts).unwrap();
+            zw.write_all(&make_test_png_bytes(255, 0, 0)).unwrap();
+
+            // Generic texture should lose to preview.png
+            zw.start_file("textures/albedo.png", opts).unwrap();
+            zw.write_all(&make_test_png_bytes(0, 255, 0)).unwrap();
+
+            // Valid preview.png should win
+            zw.start_file("preview.png", opts).unwrap();
+            let expected_png = make_test_png_bytes(0, 0, 255);
+            zw.write_all(&expected_png).unwrap();
+
+            zw.finish().unwrap();
+        }
+
+        let extracted = extract_orbx_preview_to(&orbx_path, &previews_dir, "item_orbx_1").unwrap();
+        let extracted_path = PathBuf::from(&extracted);
+        assert!(extracted_path.is_file());
+        assert_eq!(
+            extracted_path.file_name().and_then(|s| s.to_str()),
+            Some("item_orbx_1.png")
+        );
+        assert!(!base.join("evil").exists());
+
+        // Non-zip / corrupt file should cleanly return None
+        let bad_orbx = base.join("corrupt.orbx");
+        fs::write(&bad_orbx, b"not a zip").unwrap();
+        assert!(extract_orbx_preview_to(&bad_orbx, &previews_dir, "item_orbx_bad").is_none());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_usd_discovery_and_megascans_kitbash_lod_ergonomics() {
+        let base = std::env::temp_dir().join(format!("ab_usd_lod_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        // Native USD assets (.usd, .usda, .usdc)
+        let usd_dir = base.join("Megascans/3D_Plants/Fern_Atlas");
+        fs::create_dir_all(&usd_dir).unwrap();
+        fs::write(usd_dir.join("Fern_LOD0.usd"), b"#usda 1.0").unwrap();
+        fs::write(usd_dir.join("Fern_LOD1.usd"), b"#usda 1.0").unwrap();
+        fs::write(usd_dir.join("Fern_LOD2.usd"), b"#usda 1.0").unwrap();
+        fs::write(usd_dir.join("Branch.usda"), b"#usda 1.0").unwrap();
+        fs::write(usd_dir.join("Seed.usdc"), b"PXR-USDC").unwrap();
+
+        // KitBash LOD0..LOD5 with _LOD_ and _LOD variants + decal asset
+        let kb_dir = base.join("KitBash3D/Decals");
+        fs::create_dir_all(&kb_dir).unwrap();
+        for lod in 0..=5 {
+            fs::write(kb_dir.join(format!("Sign_Decal_LOD_{lod}.fbx")), b"fbx").unwrap();
+        }
+
+        let lib_json = base.join("library.json");
+        let type_map = base.join("nonexistent_type_map.yaml");
+        let store = add_or_rescan_source(&lib_json, "USD_LOD_Test".to_string(), &base, vec![], &type_map).unwrap();
+
+        let fern = store.items.iter().find(|i| i.name == "Fern").unwrap();
+        assert_eq!(fern.kind, AssetKind::Model);
+        assert_eq!(fern.format_ext.as_deref(), Some("usd"));
+        assert_eq!(fern.lod_variants.len(), 3);
+        assert!(fern.tags.contains(&"usd".to_string()));
+        assert!(fern.tags.contains(&"megascans".to_string()));
+        assert!(fern.tags.contains(&"foliage".to_string()));
+        assert!(fern.tags.contains(&"atlas".to_string()));
+        assert!(fern.tags.contains(&"lod".to_string()));
+
+        let branch = store.items.iter().find(|i| i.name == "Branch").unwrap();
+        assert_eq!(branch.kind, AssetKind::Model);
+        assert_eq!(branch.format_ext.as_deref(), Some("usda"));
+        assert!(branch.tags.contains(&"usd".to_string()));
+
+        let seed = store.items.iter().find(|i| i.name == "Seed").unwrap();
+        assert_eq!(seed.kind, AssetKind::Model);
+        assert_eq!(seed.format_ext.as_deref(), Some("usdc"));
+        assert!(seed.tags.contains(&"usd".to_string()));
+
+        let sign = store.items.iter().find(|i| i.name == "Sign_Decal").unwrap();
+        assert_eq!(sign.kind, AssetKind::Model);
+        assert_eq!(sign.lod_variants.len(), 6);
+        assert!(sign.lod_variants[0].ends_with("Sign_Decal_LOD_0.fbx"));
+        assert!(sign.lod_variants[5].ends_with("Sign_Decal_LOD_5.fbx"));
+        assert!(sign.tags.contains(&"kitbash".to_string()));
+        assert!(sign.tags.contains(&"decal".to_string()));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn test_watcher_toggle_and_incremental_change_detection() {
+        let initial = set_watcher_enabled(false);
+        assert!(!initial.enabled);
+        let toggled = toggle_watcher();
+        assert!(toggled.enabled);
+        let toggled_back = toggle_watcher();
+        assert!(!toggled_back.enabled);
+
+        let tmp = std::env::temp_dir().join(format!(
+            "asset_bridge_watcher_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let src_dir = tmp.join("source");
+        fs::create_dir_all(&src_dir).unwrap();
+        let lib_path = tmp.join("library.json");
+        let tm_path = tmp.join("material-types.yaml");
+        fs::write(src_dir.join("cube.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+
+        let store = add_or_rescan_source(
+            &lib_path,
+            "TestWatch".to_string(),
+            &src_dir,
+            vec![],
+            &tm_path,
+        )
+        .unwrap();
+        assert_eq!(store.items.len(), 1);
+
+        let mut snapshots = HashMap::new();
+        // First pass records baseline without rescanning
+        let changed1 = check_sources_for_changes(&lib_path, &tm_path, &mut snapshots).unwrap();
+        assert!(changed1.is_empty());
+        assert_eq!(snapshots.len(), 1);
+
+        // Second pass with no changes does nothing
+        let changed2 = check_sources_for_changes(&lib_path, &tm_path, &mut snapshots).unwrap();
+        assert!(changed2.is_empty());
+
+        // Add a new file and verify incremental detection rescans without moving files
+        let added_obj = src_dir.join("pyramid.obj");
+        fs::write(&added_obj, "v 0 0 0\nv 1 0 0\nv 0 1 1\nf 1 2 3\n").unwrap();
+        let mut changed3 = Vec::new();
+        for _ in 0..40 {
+            changed3 = check_sources_for_changes(&lib_path, &tm_path, &mut snapshots).unwrap();
+            if !changed3.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(changed3.len(), 1);
+        assert!(added_obj.is_file());
+
+        let updated_store = load_library(&lib_path).unwrap();
+        assert_eq!(updated_store.items.len(), 2);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+pub const WATCHER_INTERVAL_SECS: u64 = 30;
+
+static WATCHER_ENABLED: AtomicBool = AtomicBool::new(true);
+static WATCHER_SPAWNED: AtomicBool = AtomicBool::new(false);
+static WATCHER_STATE: LazyLock<Mutex<WatcherStatus>> = LazyLock::new(|| {
+    Mutex::new(WatcherStatus {
+        enabled: true,
+        running: false,
+        interval_secs: WATCHER_INTERVAL_SECS,
+        last_check: None,
+        last_change_detected: None,
+        changes_detected_total: 0,
+        watching_sources: 0,
+        last_synced_source: None,
+    })
+});
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct WatcherStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub interval_secs: u64,
+    pub last_check: Option<String>,
+    pub last_change_detected: Option<String>,
+    pub changes_detected_total: u64,
+    pub watching_sources: usize,
+    pub last_synced_source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SourceFingerprint {
+    pub file_count: usize,
+    pub max_mtime_secs: u64,
+    pub total_bytes: u64,
+}
+
+fn compute_source_fingerprint(root: &Path) -> SourceFingerprint {
+    let mut fp = SourceFingerprint::default();
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        fp.file_count += 1;
+        if let Ok(meta) = entry.metadata() {
+            fp.total_bytes = fp.total_bytes.saturating_add(meta.len());
+            if let Ok(mtime) = meta.modified()
+                && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
+            {
+                fp.max_mtime_secs = fp.max_mtime_secs.max(dur.as_secs());
+            }
+        }
+    }
+    fp
+}
+
+pub fn get_watcher_status() -> WatcherStatus {
+    let enabled = WATCHER_ENABLED.load(Ordering::Relaxed);
+    let mut st = WATCHER_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    st.enabled = enabled;
+    st
+}
+
+pub fn set_watcher_enabled(enabled: bool) -> WatcherStatus {
+    WATCHER_ENABLED.store(enabled, Ordering::Relaxed);
+    let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.enabled = enabled;
+    st.clone()
+}
+
+pub fn toggle_watcher() -> WatcherStatus {
+    let next = !WATCHER_ENABLED.load(Ordering::Relaxed);
+    set_watcher_enabled(next)
+}
+
+/// Check all online library sources for new or modified files without blocking `LIBRARY_TX_LOCK`.
+/// Returns the IDs of sources that were incrementally rescanned.
+pub fn check_sources_for_changes(
+    library_path: &Path,
+    type_map_path: &Path,
+    snapshots: &mut HashMap<String, SourceFingerprint>,
+) -> io::Result<Vec<String>> {
+    let store = load_library(library_path)?;
+    let online_sources: Vec<LibrarySource> = store
+        .sources
+        .into_iter()
+        .filter(|s| s.online && Path::new(&s.path).is_dir())
+        .collect();
+
+    {
+        let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.watching_sources = online_sources.len();
+        st.last_check = Some(now_iso_like());
+    }
+
+    let mut changed_ids = Vec::new();
+    for src in online_sources {
+        let root = Path::new(&src.path);
+        let fp = compute_source_fingerprint(root);
+        match snapshots.get(&src.id) {
+            None => {
+                snapshots.insert(src.id, fp);
+            }
+            Some(prev) if prev == &fp => {}
+            Some(_) => {
+                match LIBRARY_TX_LOCK.try_lock() {
+                    Ok(guard) => drop(guard),
+                    Err(TryLockError::WouldBlock) => continue,
+                    Err(TryLockError::Poisoned(p)) => drop(p.into_inner()),
+                }
+                if add_or_rescan_source(
+                    library_path,
+                    src.name.clone(),
+                    root,
+                    src.tags.clone(),
+                    type_map_path,
+                )
+                .is_ok()
+                {
+                    snapshots.insert(src.id.clone(), fp);
+                    let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    st.last_change_detected = Some(now_iso_like());
+                    st.changes_detected_total += 1;
+                    st.last_synced_source = Some(src.name);
+                    changed_ids.push(src.id);
+                }
+            }
+        }
+    }
+
+    Ok(changed_ids)
+}
+
+/// Spawn the lightweight background folder watcher thread (at most once per process).
+pub fn spawn_library_watcher<S, F>(
+    library_path: PathBuf,
+    type_map_path: PathBuf,
+    should_skip: S,
+    on_rescan: F,
+) where
+    S: Fn() -> bool + Send + 'static,
+    F: Fn(&Path) + Send + 'static,
+{
+    if WATCHER_SPAWNED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    if let Ok(mut st) = WATCHER_STATE.lock() {
+        st.running = true;
+    }
+
+    std::thread::spawn(move || {
+        let mut snapshots: HashMap<String, SourceFingerprint> = HashMap::new();
+        loop {
+            for _ in 0..WATCHER_INTERVAL_SECS {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            if !WATCHER_ENABLED.load(Ordering::Relaxed) || should_skip() {
+                continue;
+            }
+            if let Ok(changed) =
+                check_sources_for_changes(&library_path, &type_map_path, &mut snapshots)
+                && !changed.is_empty()
+            {
+                on_rescan(&library_path);
+            }
+        }
+    });
 }

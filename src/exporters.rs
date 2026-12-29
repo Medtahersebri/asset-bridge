@@ -1653,9 +1653,20 @@ fn emit_maya_script(
     s.push_str("mesh_full = os.path.join(ASSET_ROOT, MESH_REL)\n");
     s.push_str("imported_meshes = []\n");
     if !is_sbsar {
-        s.push_str("if os.path.isfile(mesh_full) and os.path.splitext(mesh_full)[1].lower() in (\".fbx\", \".obj\", \".abc\", \".usd\", \".usda\", \".usdc\", \".ma\", \".mb\"):\n");
+        s.push_str("_mesh_ext = os.path.splitext(mesh_full)[1].lower()\n");
+        s.push_str("if os.path.isfile(mesh_full) and _mesh_ext in (\".fbx\", \".obj\", \".abc\", \".usd\", \".usda\", \".usdc\", \".ma\", \".mb\"):\n");
         s.push_str("    before = set(cmds.ls(transforms=True) or [])\n");
-        s.push_str("    cmds.file(mesh_full, i=True, ignoreVersion=True, mergeNamespacesOnClash=False, namespace=\":\")\n");
+        s.push_str("    if _mesh_ext in (\".usd\", \".usda\", \".usdc\"):\n");
+        s.push_str("        try:\n");
+        s.push_str("            cmds.loadPlugin(\"mayaUsdPlugin\", quiet=True)\n");
+        s.push_str("        except Exception:\n");
+        s.push_str("            pass\n");
+        s.push_str("        if hasattr(cmds, \"mayaUSDImport\"):\n");
+        s.push_str("            cmds.mayaUSDImport(file=mesh_full)\n");
+        s.push_str("        else:\n");
+        s.push_str("            cmds.file(mesh_full, i=True, ignoreVersion=True, mergeNamespacesOnClash=False, namespace=\":\")\n");
+        s.push_str("    else:\n");
+        s.push_str("        cmds.file(mesh_full, i=True, ignoreVersion=True, mergeNamespacesOnClash=False, namespace=\":\")\n");
         s.push_str("    after = set(cmds.ls(transforms=True) or [])\n");
         s.push_str("    imported_meshes = [n for n in (after - before) if cmds.listRelatives(n, shapes=True, type='mesh')]\n\n");
     }
@@ -2098,10 +2109,14 @@ fn emit_houdini_script(
     s.push_str("\nsub.layoutChildren()\n");
     if !is_sbsar {
         s.push_str("mesh_full = os.path.join(ASSET_ROOT, MESH_REL)\n");
-        s.push_str("if os.path.isfile(mesh_full) and mesh_full.lower().endswith((\".fbx\", \".obj\", \".bgeo\", \".bgeo.sc\", \".abc\", \".usd\", \".usda\", \".usdc\")):\n");
+        s.push_str("if os.path.isfile(mesh_full) and mesh_full.lower().endswith((\".fbx\", \".obj\", \".bgeo\", \".bgeo.sc\", \".abc\", \".usd\", \".usda\", \".usdc\", \".usdz\")):\n");
         s.push_str("    geo = hou.node('/obj').createNode('geo', SAFE_STEM)\n");
-        s.push_str("    f = geo.createNode('file', 'asset_file')\n");
-        s.push_str("    f.parm('file').set(mesh_full)\n");
+        s.push_str("    if mesh_full.lower().endswith((\".usd\", \".usda\", \".usdc\", \".usdz\")):\n");
+        s.push_str("        u = geo.createNode('usdimport', 'usd_import')\n");
+        s.push_str("        u.parm('filepath1').set(mesh_full)\n");
+        s.push_str("    else:\n");
+        s.push_str("        f = geo.createNode('file', 'asset_file')\n");
+        s.push_str("        f.parm('file').set(mesh_full)\n");
         s.push_str("    geo.parm('shop_materialpath').set(sub.path())\n");
     }
     s.push_str("print(f'Asset Bridge: created Houdini material {sub.path()} ({ENGINE})')\n");
@@ -2239,5 +2254,37 @@ mod tests {
         assert!(!maya_const.contains("displacementShader"));
         let hou_const = generate_script_with_engine(&const_disp_stub, "houdini", None, "karma");
         assert!(!hou_const.contains("mtlxdisplacement"));
+    }
+
+    #[test]
+    fn test_usd_dcc_import_scripts() {
+        for ext in ["usd", "usda", "usdc"] {
+            let stub = AssetStub {
+                kind: Some("model".to_string()),
+                mesh: format!("Props/hero_rock.{ext}"),
+                relative_path: format!("Props/hero_rock.{ext}"),
+                material_type: "stone".to_string(),
+                ..Default::default()
+            };
+
+            let bl = generate_script_with_engine(&stub, "blender", None, "standard");
+            assert!(bl.contains("bpy.ops.wm.usd_import(filepath=mesh_path)"), "Blender missing USD import for .{ext}");
+
+            let c4d = generate_script_with_engine(&stub, "cinema4d", None, "redshift");
+            assert!(c4d.contains("documents.MergeDocument(doc, mesh_path"), "C4D missing MergeDocument for .{ext}");
+            assert!(c4d.contains(&format!("\".{ext}\"")), "C4D missing .{ext} extension check");
+
+            let maya = generate_script_with_engine(&stub, "maya", None, "arnold");
+            assert!(maya.contains("mayaUSDImport"), "Maya missing mayaUSDImport for .{ext}");
+            assert!(maya.contains("cmds.file(mesh_full, i=True"), "Maya missing cmds.file fallback for .{ext}");
+
+            let hou = generate_script_with_engine(&stub, "houdini", None, "karma");
+            assert!(hou.contains("createNode('usdimport', 'usd_import')"), "Houdini missing usdimport SOP for .{ext}");
+            assert!(hou.contains("u.parm('filepath1').set(mesh_full)"), "Houdini missing filepath1 for .{ext}");
+
+            let ue = generate_script_with_engine(&stub, "unreal", None, "standard");
+            assert!(ue.contains("unreal.AssetImportTask()"), "Unreal missing AssetImportTask for .{ext}");
+            assert!(ue.contains(&format!("\".{ext}\"")), "Unreal missing .{ext} extension check");
+        }
     }
 }
