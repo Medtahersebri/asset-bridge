@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discord Community
+    url: https://discord.gg/v24VpbXdRg
+    about: Ask questions, share _failed/ logs, or test early builds with other 3D artists.
+  - name: Documentation
+    url: https://medtahersebri.github.io/asset-bridge/docs.html
+    about: Installation, DCC connector setup, and plugin authoring guides.
