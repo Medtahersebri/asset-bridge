@@ -388,7 +388,7 @@ pub fn serve_listener(
         config.library_path.clone(),
         config.type_map_path.clone(),
         || job_state().lock().map(|j| j.active).unwrap_or(false),
-        |lib_path| invalidate_source_roots_cache(lib_path),
+        invalidate_source_roots_cache,
     );
 
     for stream in listener.incoming().flatten() {

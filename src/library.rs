@@ -2873,6 +2873,185 @@ where
     Ok(copied)
 }
 
+pub const WATCHER_INTERVAL_SECS: u64 = 30;
+
+static WATCHER_ENABLED: AtomicBool = AtomicBool::new(true);
+static WATCHER_SPAWNED: AtomicBool = AtomicBool::new(false);
+static WATCHER_STATE: LazyLock<Mutex<WatcherStatus>> = LazyLock::new(|| {
+    Mutex::new(WatcherStatus {
+        enabled: true,
+        running: false,
+        interval_secs: WATCHER_INTERVAL_SECS,
+        last_check: None,
+        last_change_detected: None,
+        changes_detected_total: 0,
+        watching_sources: 0,
+        last_synced_source: None,
+    })
+});
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct WatcherStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub interval_secs: u64,
+    pub last_check: Option<String>,
+    pub last_change_detected: Option<String>,
+    pub changes_detected_total: u64,
+    pub watching_sources: usize,
+    pub last_synced_source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SourceFingerprint {
+    pub file_count: usize,
+    pub max_mtime_secs: u64,
+    pub total_bytes: u64,
+}
+
+fn compute_source_fingerprint(root: &Path) -> SourceFingerprint {
+    let mut fp = SourceFingerprint::default();
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        fp.file_count += 1;
+        if let Ok(meta) = entry.metadata() {
+            fp.total_bytes = fp.total_bytes.saturating_add(meta.len());
+            if let Ok(mtime) = meta.modified()
+                && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
+            {
+                fp.max_mtime_secs = fp.max_mtime_secs.max(dur.as_secs());
+            }
+        }
+    }
+    fp
+}
+
+pub fn get_watcher_status() -> WatcherStatus {
+    let enabled = WATCHER_ENABLED.load(Ordering::Relaxed);
+    let mut st = WATCHER_STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    st.enabled = enabled;
+    st
+}
+
+pub fn set_watcher_enabled(enabled: bool) -> WatcherStatus {
+    WATCHER_ENABLED.store(enabled, Ordering::Relaxed);
+    let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.enabled = enabled;
+    st.clone()
+}
+
+pub fn toggle_watcher() -> WatcherStatus {
+    let next = !WATCHER_ENABLED.load(Ordering::Relaxed);
+    set_watcher_enabled(next)
+}
+
+/// Check all online library sources for new or modified files without blocking `LIBRARY_TX_LOCK`.
+/// Returns the IDs of sources that were incrementally rescanned.
+pub fn check_sources_for_changes(
+    library_path: &Path,
+    type_map_path: &Path,
+    snapshots: &mut HashMap<String, SourceFingerprint>,
+) -> io::Result<Vec<String>> {
+    let store = load_library(library_path)?;
+    let online_sources: Vec<LibrarySource> = store
+        .sources
+        .into_iter()
+        .filter(|s| s.online && Path::new(&s.path).is_dir())
+        .collect();
+
+    {
+        let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        st.watching_sources = online_sources.len();
+        st.last_check = Some(now_iso_like());
+    }
+
+    let mut changed_ids = Vec::new();
+    for src in online_sources {
+        let root = Path::new(&src.path);
+        let fp = compute_source_fingerprint(root);
+        match snapshots.get(&src.id) {
+            None => {
+                snapshots.insert(src.id, fp);
+            }
+            Some(prev) if prev == &fp => {}
+            Some(_) => {
+                match LIBRARY_TX_LOCK.try_lock() {
+                    Ok(guard) => drop(guard),
+                    Err(TryLockError::WouldBlock) => continue,
+                    Err(TryLockError::Poisoned(p)) => drop(p.into_inner()),
+                }
+                if add_or_rescan_source(
+                    library_path,
+                    src.name.clone(),
+                    root,
+                    src.tags.clone(),
+                    type_map_path,
+                )
+                .is_ok()
+                {
+                    snapshots.insert(src.id.clone(), fp);
+                    let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
+                    st.last_change_detected = Some(now_iso_like());
+                    st.changes_detected_total += 1;
+                    st.last_synced_source = Some(src.name);
+                    changed_ids.push(src.id);
+                }
+            }
+        }
+    }
+
+    Ok(changed_ids)
+}
+
+/// Spawn the lightweight background folder watcher thread (at most once per process).
+pub fn spawn_library_watcher<S, F>(
+    library_path: PathBuf,
+    type_map_path: PathBuf,
+    should_skip: S,
+    on_rescan: F,
+) where
+    S: Fn() -> bool + Send + 'static,
+    F: Fn(&Path) + Send + 'static,
+{
+    if WATCHER_SPAWNED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+
+    if let Ok(mut st) = WATCHER_STATE.lock() {
+        st.running = true;
+    }
+
+    std::thread::spawn(move || {
+        let mut snapshots: HashMap<String, SourceFingerprint> = HashMap::new();
+        loop {
+            for _ in 0..WATCHER_INTERVAL_SECS {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            if !WATCHER_ENABLED.load(Ordering::Relaxed) || should_skip() {
+                continue;
+            }
+            if let Ok(changed) =
+                check_sources_for_changes(&library_path, &type_map_path, &mut snapshots)
+                && !changed.is_empty()
+            {
+                on_rescan(&library_path);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3558,181 +3737,3 @@ mod tests {
     }
 }
 
-pub const WATCHER_INTERVAL_SECS: u64 = 30;
-
-static WATCHER_ENABLED: AtomicBool = AtomicBool::new(true);
-static WATCHER_SPAWNED: AtomicBool = AtomicBool::new(false);
-static WATCHER_STATE: LazyLock<Mutex<WatcherStatus>> = LazyLock::new(|| {
-    Mutex::new(WatcherStatus {
-        enabled: true,
-        running: false,
-        interval_secs: WATCHER_INTERVAL_SECS,
-        last_check: None,
-        last_change_detected: None,
-        changes_detected_total: 0,
-        watching_sources: 0,
-        last_synced_source: None,
-    })
-});
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct WatcherStatus {
-    pub enabled: bool,
-    pub running: bool,
-    pub interval_secs: u64,
-    pub last_check: Option<String>,
-    pub last_change_detected: Option<String>,
-    pub changes_detected_total: u64,
-    pub watching_sources: usize,
-    pub last_synced_source: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct SourceFingerprint {
-    pub file_count: usize,
-    pub max_mtime_secs: u64,
-    pub total_bytes: u64,
-}
-
-fn compute_source_fingerprint(root: &Path) -> SourceFingerprint {
-    let mut fp = SourceFingerprint::default();
-    for entry in WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        fp.file_count += 1;
-        if let Ok(meta) = entry.metadata() {
-            fp.total_bytes = fp.total_bytes.saturating_add(meta.len());
-            if let Ok(mtime) = meta.modified()
-                && let Ok(dur) = mtime.duration_since(UNIX_EPOCH)
-            {
-                fp.max_mtime_secs = fp.max_mtime_secs.max(dur.as_secs());
-            }
-        }
-    }
-    fp
-}
-
-pub fn get_watcher_status() -> WatcherStatus {
-    let enabled = WATCHER_ENABLED.load(Ordering::Relaxed);
-    let mut st = WATCHER_STATE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    st.enabled = enabled;
-    st
-}
-
-pub fn set_watcher_enabled(enabled: bool) -> WatcherStatus {
-    WATCHER_ENABLED.store(enabled, Ordering::Relaxed);
-    let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
-    st.enabled = enabled;
-    st.clone()
-}
-
-pub fn toggle_watcher() -> WatcherStatus {
-    let next = !WATCHER_ENABLED.load(Ordering::Relaxed);
-    set_watcher_enabled(next)
-}
-
-/// Check all online library sources for new or modified files without blocking `LIBRARY_TX_LOCK`.
-/// Returns the IDs of sources that were incrementally rescanned.
-pub fn check_sources_for_changes(
-    library_path: &Path,
-    type_map_path: &Path,
-    snapshots: &mut HashMap<String, SourceFingerprint>,
-) -> io::Result<Vec<String>> {
-    let store = load_library(library_path)?;
-    let online_sources: Vec<LibrarySource> = store
-        .sources
-        .into_iter()
-        .filter(|s| s.online && Path::new(&s.path).is_dir())
-        .collect();
-
-    {
-        let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
-        st.watching_sources = online_sources.len();
-        st.last_check = Some(now_iso_like());
-    }
-
-    let mut changed_ids = Vec::new();
-    for src in online_sources {
-        let root = Path::new(&src.path);
-        let fp = compute_source_fingerprint(root);
-        match snapshots.get(&src.id) {
-            None => {
-                snapshots.insert(src.id, fp);
-            }
-            Some(prev) if prev == &fp => {}
-            Some(_) => {
-                match LIBRARY_TX_LOCK.try_lock() {
-                    Ok(guard) => drop(guard),
-                    Err(TryLockError::WouldBlock) => continue,
-                    Err(TryLockError::Poisoned(p)) => drop(p.into_inner()),
-                }
-                if add_or_rescan_source(
-                    library_path,
-                    src.name.clone(),
-                    root,
-                    src.tags.clone(),
-                    type_map_path,
-                )
-                .is_ok()
-                {
-                    snapshots.insert(src.id.clone(), fp);
-                    let mut st = WATCHER_STATE.lock().unwrap_or_else(|e| e.into_inner());
-                    st.last_change_detected = Some(now_iso_like());
-                    st.changes_detected_total += 1;
-                    st.last_synced_source = Some(src.name);
-                    changed_ids.push(src.id);
-                }
-            }
-        }
-    }
-
-    Ok(changed_ids)
-}
-
-/// Spawn the lightweight background folder watcher thread (at most once per process).
-pub fn spawn_library_watcher<S, F>(
-    library_path: PathBuf,
-    type_map_path: PathBuf,
-    should_skip: S,
-    on_rescan: F,
-) where
-    S: Fn() -> bool + Send + 'static,
-    F: Fn(&Path) + Send + 'static,
-{
-    if WATCHER_SPAWNED
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-
-    if let Ok(mut st) = WATCHER_STATE.lock() {
-        st.running = true;
-    }
-
-    std::thread::spawn(move || {
-        let mut snapshots: HashMap<String, SourceFingerprint> = HashMap::new();
-        loop {
-            for _ in 0..WATCHER_INTERVAL_SECS {
-                std::thread::sleep(Duration::from_secs(1));
-            }
-            if !WATCHER_ENABLED.load(Ordering::Relaxed) || should_skip() {
-                continue;
-            }
-            if let Ok(changed) =
-                check_sources_for_changes(&library_path, &type_map_path, &mut snapshots)
-                && !changed.is_empty()
-            {
-                on_rescan(&library_path);
-            }
-        }
-    });
-}
