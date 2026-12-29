@@ -2,6 +2,16 @@
 
 All notable changes to Asset Bridge are documented here.
 
+## [v0.2.0] — 2026-12-29 (Early Preview)
+
+### Added
+- **Octane Standalone Plugin (`.ocs` / `.orbx`):** Added `plugins/octane-standalone/plugin.json` for `.ocs` / `.orbx` discovery and Zip-Slip-safe embedded `.orbx` preview extraction (`extract_orbx_preview`), plus updated `plugins/registry.json` URLs.
+- **Native USD Support:** Discovers `.usd`, `.usda`, and `.usdc` assets with `"usd"` smart tags and generates USD import scripts for Blender, Cinema 4D, Maya, Houdini, and Unreal Engine.
+- **Megascans / KitBash Ergonomics:** Added `_lod_`/`-lod-` `LOD0..LOD5` sibling grouping and smart tags for `megascans`, `kitbash`, `atlas`, `foliage`, and `decal`.
+- **Offscreen 3D Model Thumbnails:** Pure-Rust 256×256 isometric shaded thumbnail renderer (`src/model_thumb.rs`) for `.obj`, `.stl` (binary & ASCII), and `.glb` models missing a preview image.
+- **Incremental Background Folder Watcher:** Periodic non-blocking source polling (`GET /api/watcher/status`, `POST /api/watcher/toggle`) with Auto-Watch toggles in Collections and Settings.
+- **Open-Source Community & Security:** Added `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.github/dependabot.yml`, `.github/FUNDING.yml`, `.github/ISSUE_TEMPLATE/config.yml`, and `CONTRIBUTING.md` scope/SLA sections.
+
 ## [v0.1.2] — 2026-12-28 (Early Preview)
 
 ### Added
