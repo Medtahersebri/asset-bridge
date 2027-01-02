@@ -24,6 +24,10 @@ fn default_category() -> String {
     "default".to_string()
 }
 
+fn default_manifest_version() -> String {
+    "1.0".to_string()
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct PluginDccDef {
     pub id: String,
@@ -79,6 +83,8 @@ pub struct PluginVisualizerDef {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PluginManifest {
+    #[serde(default = "default_manifest_version")]
+    pub manifest_version: String,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -94,6 +100,82 @@ pub struct PluginManifest {
     pub classification_rules: Vec<PluginClassificationRule>,
     #[serde(default)]
     pub visualizer: Option<PluginVisualizerDef>,
+}
+
+fn has_unsafe_rel_path(rel: &str) -> bool {
+    let p = Path::new(rel);
+    p.is_absolute()
+        || rel.contains("..")
+        || rel.contains('\\') && rel.starts_with("\\\\")
+}
+
+/// Validate a plugin manifest against the v1 contract.
+pub fn validate_plugin_manifest(
+    manifest: &PluginManifest,
+    plugin_dir: Option<&Path>,
+) -> Result<(), String> {
+    if !manifest.manifest_version.starts_with('1') {
+        return Err(format!(
+            "Unsupported manifest_version '{}' (expected v1.x)",
+            manifest.manifest_version
+        ));
+    }
+    if manifest.id.is_empty()
+        || !manifest
+            .id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    {
+        return Err(format!(
+            "Invalid plugin id '{}': must be non-empty lowercase [a-z0-9-_]",
+            manifest.id
+        ));
+    }
+    if manifest.name.trim().is_empty() {
+        return Err("Plugin name must not be empty".to_string());
+    }
+    if manifest.version.trim().is_empty() {
+        return Err("Plugin version must not be empty".to_string());
+    }
+    if let Some(dcc) = &manifest.dcc {
+        if dcc.id.trim().is_empty() || dcc.label.trim().is_empty() {
+            return Err("DCC plugin must define non-empty id and label".to_string());
+        }
+        for rel in [&dcc.connector_file, &dcc.exporter_file] {
+            if rel.trim().is_empty() || has_unsafe_rel_path(rel) {
+                return Err(format!("Invalid DCC script path '{}'", rel));
+            }
+            if let Some(dir) = plugin_dir
+                && !dir.join(rel).is_file()
+            {
+                return Err(format!("Missing DCC file '{}' in {}", rel, dir.display()));
+            }
+        }
+        if !dcc.install_subpath.is_empty() && has_unsafe_rel_path(&dcc.install_subpath) {
+            return Err(format!("Invalid install_subpath '{}'", dcc.install_subpath));
+        }
+    }
+    for fmt in &manifest.formats {
+        if fmt.extensions.is_empty() {
+            return Err("Format entry must list at least one extension".to_string());
+        }
+        for ext in &fmt.extensions {
+            if ext.trim().is_empty() || ext.starts_with('.') || ext.contains(char::is_whitespace) {
+                return Err(format!("Invalid format extension '{}'", ext));
+            }
+        }
+    }
+    if let Some(vis) = &manifest.visualizer {
+        if vis.file.trim().is_empty() || vis.title.trim().is_empty() || has_unsafe_rel_path(&vis.file) {
+            return Err(format!("Invalid visualizer definition '{}'", vis.file));
+        }
+        if let Some(dir) = plugin_dir
+            && !dir.join(&vis.file).is_file()
+        {
+            return Err(format!("Missing visualizer file '{}' in {}", vis.file, dir.display()));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -1184,6 +1266,7 @@ mod tests {
 
         let installed = vec![PluginInfo {
             manifest: PluginManifest {
+                manifest_version: "1.0".to_string(),
                 id: "unity-urp-hdrp".to_string(),
                 name: "Unity".to_string(),
                 version: "1.0.0".to_string(),

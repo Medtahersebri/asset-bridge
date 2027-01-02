@@ -25,5 +25,5 @@ Asset Bridge follows a weekly release cadence during early preview (`v0.1.x`) wh
 
 ## `v1.0` — Production Release
 - [ ] Code-signed Windows & macOS installers
-- [ ] Stable plugin manifest v1 contract
-- [ ] Full end-to-end test matrix across core DCCs and bundled plugins
+- [x] Stable plugin manifest v1 contract
+- [x] Full end-to-end test matrix across core DCCs and bundled plugins

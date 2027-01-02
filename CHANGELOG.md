@@ -2,6 +2,14 @@
 
 All notable changes to Asset Bridge are documented here.
 
+## [v0.3.0] — 2027-01-02 (Early Preview)
+
+### Added
+- **Shared Read-Only Studio Index & NAS Path Mapping:** Added `StudioConfig` (`~/.asset_bridge/studio_config.json`), `--read-only` / `ASSET_BRIDGE_READ_ONLY` flag, cross-platform `remap_studio_path`, `GET`/`POST /api/studio/config`, `403` mutation guards, and a **Studio / NAS Mode** editor in Settings.
+- **SHA-256 Verified Community Plugin Installer:** Added pure-Rust `sha2` checksum verification (`sha256_hex`) before ZIP extraction on plugin installs, plus `SHA-256 Verified` / `Unverified` badges and optional checksum input in Settings.
+- **Headless CLI Batch Pipelines (`asset_bridge batch`):** Added headless thumbnail pre-rendering (`--thumbnails`) and DCC stub export (`--export-stubs <dir>`) with `--filter` and `--json` summary output.
+- **Stable Plugin Manifest v1 Contract & E2E Matrix:** Added `manifest_version` (`1.0`), `validate_plugin_manifest`, `docs/plugin.schema.json`, and `tests/bundled_plugins_matrix_tests.rs` verifying all 8 bundled plugins and 5 core DCCs.
+
 ## [v0.2.0] — 2026-12-29 (Early Preview)
 
 ### Added
